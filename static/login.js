@@ -45,7 +45,7 @@ async function login(e){e.preventDefault();const t=el('tok').value.trim(),m=el('
 if(!r.ok||!j.ok)throw new Error(j.error||'Token 不正确');
 localStorage.webuiToken=t;await rememberCred(t);location.href='/'}catch(err){m.textContent=err&&err.message?err.message:'Token 不正确或已失效';box.classList.remove('shake');void box.offsetWidth;box.classList.add('shake')}finally{b.disabled=false;b.textContent='登录'}}
 applyCachedLook();
-setTheme(localStorage.webuiTheme||'dark');
+setTheme(localStorage.webuiTheme||'light');
 // 图标在这里注入，不写死在 HTML 里：SVG 内联进 LOGIN_HTML 会让那一行更难读，
 // 而且开合状态的两个图标本来就得由 JS 换。
 (function(){const b=el('eyeBtn');if(b){b.innerHTML=SVG_EYE;b.title='显示'}})();

@@ -6629,20 +6629,22 @@ LOGIN_HTML = r'''<!doctype html>
     /* 主题预设。与 app.css 里的同名规则保持一致，登录页才不会和主界面两种配色。
        主界面把当前外观缓存在 localStorage，login.js 启动时还原，所以这里不需要
        任何后端接口——登录前不暴露任何数据。 */
-    html:not([data-theme="light"])[data-webui-preset="aurora"]{--bg0:#061a1f;--bg1:#0e2d28;--accent-rgb:96,205,210;--accent2-rgb:76,192,160;--accent:#60cdd2;--accent2:#4cc0a0}
-    html:not([data-theme="light"])[data-webui-preset="xcbot"]{--bg0:#06151b;--bg1:#0d2a26;--accent-rgb:96,205,255;--accent2-rgb:76,192,160;--accent:#60cdff;--accent2:#4cc0a0}
-    html:not([data-theme="light"])[data-webui-preset="midnight"]{--bg0:#080d22;--bg1:#101830;--accent-rgb:96,160,220;--accent2-rgb:130,128,210;--accent:#60a0dc;--accent2:#8280d2}
-    html:not([data-theme="light"])[data-webui-preset="sakura"]{--bg0:#180810;--bg1:#2a1020;--accent-rgb:210,120,140;--accent2-rgb:200,148,180;--accent:#d2788c;--accent2:#c894b4}
-    html:not([data-theme="light"])[data-webui-preset="forest"]{--bg0:#061408;--bg1:#0e2414;--accent-rgb:110,185,140;--accent2-rgb:72,178,165;--accent:#6eb98c;--accent2:#48b2a5}
-    html:not([data-theme="light"])[data-webui-preset="sunset"]{--bg0:#180800;--bg1:#2a1206;--accent-rgb:210,140,80;--accent2-rgb:200,175,70;--accent:#d28c50;--accent2:#c8af46}
-    html:not([data-theme="light"])[data-webui-preset="ocean"]{--bg0:#021420;--bg1:#062438;--accent-rgb:60,185,205;--accent2-rgb:80,160,210;--accent:#3cb9cd;--accent2:#50a0d2}
-    html[data-theme="light"][data-webui-preset="aurora"]{--bg0:#ffffff;--bg1:#f3f3f3;--accent:#0078d4;--accent2:#0b6a0b;--accent-rgb:0,120,212;--accent2-rgb:11,106,11;--text:#142334}
-    html[data-theme="light"][data-webui-preset="xcbot"]{--bg0:#ffffff;--bg1:#f3f3f3;--accent:#0078d4;--accent2:#0b6a0b;--accent-rgb:0,120,212;--accent2-rgb:11,106,11;--text:#142334}
-    html[data-theme="light"][data-webui-preset="midnight"]{--bg0:#f8fafc;--bg1:#f0f4ff;--accent:#3864b4;--accent2:#645abe;--accent-rgb:56,100,180;--accent2-rgb:100,90,190;--text:#0d1b2a}
-    html[data-theme="light"][data-webui-preset="sakura"]{--bg0:#fffbff;--bg1:#fff1f2;--accent:#be5064;--accent2:#aa6496;--accent-rgb:190,80,100;--accent2-rgb:170,100,150;--text:#2a0a15}
-    html[data-theme="light"][data-webui-preset="forest"]{--bg0:#fafefb;--bg1:#f0fdf4;--accent:#14783c;--accent2:#289682;--accent-rgb:20,120,60;--accent2-rgb:40,150,130;--text:#0a1f10}
-    html[data-theme="light"][data-webui-preset="sunset"]{--bg0:#fffdfa;--bg1:#fff7ed;--accent:#be6428;--accent2:#b48228;--accent-rgb:190,100,40;--accent2-rgb:180,130,40;--text:#2a1000}
-    html[data-theme="light"][data-webui-preset="ocean"]{--bg0:#f5feff;--bg1:#ecfeff;--accent:#008296;--accent2:#1e6eaa;--accent-rgb:0,130,150;--accent2-rgb:30,110,170;--text:#042830}
+    html:not([data-theme="light"]){color-scheme:dark}
+    html[data-theme="light"]{color-scheme:light}
+    html:not([data-theme="light"]):not([data-webui-version="modern"])[data-webui-preset="aurora"]{--bg0:#061a1f;--bg1:#0e2d28;--accent-rgb:96,205,210;--accent2-rgb:76,192,160;--accent:#60cdd2;--accent2:#4cc0a0}
+    html:not([data-theme="light"]):not([data-webui-version="modern"])[data-webui-preset="xcbot"]{--bg0:#06151b;--bg1:#0d2a26;--accent-rgb:96,205,255;--accent2-rgb:76,192,160;--accent:#60cdff;--accent2:#4cc0a0}
+    html:not([data-theme="light"]):not([data-webui-version="modern"])[data-webui-preset="midnight"]{--bg0:#080d22;--bg1:#101830;--accent-rgb:96,160,220;--accent2-rgb:130,128,210;--accent:#60a0dc;--accent2:#8280d2}
+    html:not([data-theme="light"]):not([data-webui-version="modern"])[data-webui-preset="sakura"]{--bg0:#180810;--bg1:#2a1020;--accent-rgb:210,120,140;--accent2-rgb:200,148,180;--accent:#d2788c;--accent2:#c894b4}
+    html:not([data-theme="light"]):not([data-webui-version="modern"])[data-webui-preset="forest"]{--bg0:#061408;--bg1:#0e2414;--accent-rgb:110,185,140;--accent2-rgb:72,178,165;--accent:#6eb98c;--accent2:#48b2a5}
+    html:not([data-theme="light"]):not([data-webui-version="modern"])[data-webui-preset="sunset"]{--bg0:#180800;--bg1:#2a1206;--accent-rgb:210,140,80;--accent2-rgb:200,175,70;--accent:#d28c50;--accent2:#c8af46}
+    html:not([data-theme="light"]):not([data-webui-version="modern"])[data-webui-preset="ocean"]{--bg0:#021420;--bg1:#062438;--accent-rgb:60,185,205;--accent2-rgb:80,160,210;--accent:#3cb9cd;--accent2:#50a0d2}
+    html[data-theme="light"]:not([data-webui-version="modern"])[data-webui-preset="aurora"]{--bg0:#ffffff;--bg1:#f3f3f3;--accent:#0078d4;--accent2:#0b6a0b;--accent-rgb:0,120,212;--accent2-rgb:11,106,11;--text:#142334}
+    html[data-theme="light"]:not([data-webui-version="modern"])[data-webui-preset="xcbot"]{--bg0:#ffffff;--bg1:#f3f3f3;--accent:#0078d4;--accent2:#0b6a0b;--accent-rgb:0,120,212;--accent2-rgb:11,106,11;--text:#142334}
+    html[data-theme="light"]:not([data-webui-version="modern"])[data-webui-preset="midnight"]{--bg0:#f8fafc;--bg1:#f0f4ff;--accent:#3864b4;--accent2:#645abe;--accent-rgb:56,100,180;--accent2-rgb:100,90,190;--text:#0d1b2a}
+    html[data-theme="light"]:not([data-webui-version="modern"])[data-webui-preset="sakura"]{--bg0:#fffbff;--bg1:#fff1f2;--accent:#be5064;--accent2:#aa6496;--accent-rgb:190,80,100;--accent2-rgb:170,100,150;--text:#2a0a15}
+    html[data-theme="light"]:not([data-webui-version="modern"])[data-webui-preset="forest"]{--bg0:#fafefb;--bg1:#f0fdf4;--accent:#14783c;--accent2:#289682;--accent-rgb:20,120,60;--accent2-rgb:40,150,130;--text:#0a1f10}
+    html[data-theme="light"]:not([data-webui-version="modern"])[data-webui-preset="sunset"]{--bg0:#fffdfa;--bg1:#fff7ed;--accent:#be6428;--accent2:#b48228;--accent-rgb:190,100,40;--accent2-rgb:180,130,40;--text:#2a1000}
+    html[data-theme="light"]:not([data-webui-version="modern"])[data-webui-preset="ocean"]{--bg0:#f5feff;--bg1:#ecfeff;--accent:#008296;--accent2:#1e6eaa;--accent-rgb:0,130,150;--accent2-rgb:30,110,170;--text:#042830}
 *{box-sizing:border-box}html{min-height:100%;background:var(--bg0)}    /* 背景与主界面同一套：六层 accent 径向光晕 + bg0→bg1 线性底。
        原先登录页写死一组青蓝光晕、四层、还用了 bg2/bg3，换主题色时纹理和主界面
        完全对不上——所以要一比一照抄 app.css 的那两条规则，只跟 accent 变量走。 */
@@ -6698,8 +6700,16 @@ LOGIN_HTML = r'''<!doctype html>
     /* 新版现代工作台登录页样式 */
     html[data-webui-version="modern"]{--bg0:#1d2028;--bg1:#262a34;--text:#f1f3f8;--muted:#a8b0c2;--line:rgba(255,255,255,.10);--accent:#2563eb;--bad:#fb7185}
     html[data-webui-version="modern"][data-theme="light"]{--bg0:#f6f6f7;--bg1:#ffffff;--text:#18181b;--muted:#52525b;--line:#e4e4e7;--accent:#2563eb;--bad:#be123c}
+    html[data-webui-version="modern"][data-webui-preset="aurora"],html[data-webui-version="modern"][data-webui-preset="xcbot"]{--accent:#2563eb}
+    html[data-webui-version="modern"][data-webui-preset="midnight"]{--accent:#4f46e5}
+    html[data-webui-version="modern"][data-webui-preset="sakura"]{--accent:#db2777}
+    html[data-webui-version="modern"][data-webui-preset="forest"]{--accent:#047857}
+    html[data-webui-version="modern"][data-webui-preset="sunset"]{--accent:#b45309}
+    html[data-webui-version="modern"][data-webui-preset="ocean"]{--accent:#0e7490}
     html[data-webui-version="modern"]:not(.has-bg) body{background:var(--bg0) !important}
     html[data-webui-version="modern"] .login{width:min(392px,calc(100vw - 32px));padding:30px;border-radius:14px;background:var(--bg1);border:1px solid var(--line);box-shadow:0 16px 40px -8px rgba(0,0,0,.28);backdrop-filter:blur(18px);--cardY:0px}
+    html[data-webui-version="modern"].has-bg .login{background:rgba(38,42,52,.82)}
+    html[data-webui-version="modern"][data-theme="light"].has-bg .login{background:rgba(255,255,255,.86)}
     html[data-webui-version="modern"][data-theme="light"] .login{box-shadow:0 4px 20px -2px rgba(0,0,0,.06),0 1px 3px rgba(0,0,0,.04)}
     html[data-webui-version="modern"] .login:before{display:none}
     html[data-webui-version="modern"] .logo{width:42px;height:42px;border-radius:10px;box-shadow:none;border:1px solid var(--line)}

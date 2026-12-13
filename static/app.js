@@ -15,7 +15,7 @@ function saveDraft(){try{if(state.bundle?.form_values)localStorage.setItem(DRAFT
 function clearDraft(){try{localStorage.removeItem(DRAFT_KEY)}catch(e){}}
 function sameDraftValues(a,b){try{return JSON.stringify(a)===JSON.stringify(b)}catch(e){return false}}
 function applyDraft(bundle){const draft=loadDraft();if(!draft||!bundle?.form_values)return;if(!draft.fingerprint||!bundle.config_fingerprint||draft.fingerprint!==bundle.config_fingerprint){clearDraft();return}if(sameDraftValues(draft.values||{},bundle.form_values||{})){clearDraft();state.dirty=false;state.lastInputAt=0;return}const changed=Object.keys(draft.values||{}).some(k=>JSON.stringify(draft.values[k])!==JSON.stringify(bundle.form_values[k]));if(!changed){clearDraft();state.dirty=false;state.lastInputAt=0;return}bundle.form_values=Object.assign({},bundle.form_values,draft.values||{});state.dirty=true;state.lastInputAt=Date.now();const save=el('saveState');if(save)save.textContent='有未保存草稿'}
-async function api(path,opt={}){opt.headers=Object.assign({'Content-Type':'application/json','X-WebUI-Token':token()},opt.headers||{});const r=await fetch(path,opt),j=await r.json().catch(()=>({ok:false,error:'请求失败'}));if(r.status===401){localStorage.removeItem('webuiToken');location.href='/auth/login';const err=new Error('请先登录');err.status=401;throw err}if(!j.ok){const err=new Error(j.error||'请求失败');err.status=r.status;throw err}return j.data??j}
+async function api(path,opt={}){opt.headers=Object.assign({'Content-Type':'application/json','X-WebUI-Token':token()},opt.headers||{});const r=await fetch(path,opt),j=await r.json().catch(()=>({ok:false,error:'请求失败'}));if(r.status===401){localStorage.removeItem('webuiToken');try{localStorage.removeItem('xcbotAppearanceCache')}catch(e){}location.href='/auth/login';const err=new Error('请先登录');err.status=401;throw err}if(!j.ok){const err=new Error(j.error||'请求失败');err.status=r.status;throw err}return j.data??j}
 function toast(msg,ok=true){const t=el('toast'),save=el('saveState');if(t){t.textContent=msg;t.className='toast show '+(ok?'ok':'bad');clearTimeout(t._timer);t._timer=setTimeout(()=>t.classList.remove('show'),2600)}if(save)save.textContent=msg}
 const NAV_GROUPS=[
   {key:'daily',title:'日常使用',pages:['welcome','stats']},
@@ -931,8 +931,8 @@ function showLiquidGlassStatus(){
   const title=document.createElement('h3');title.textContent='液态玻璃状态';
   const note=document.createElement('p');note.textContent='ready 表示绘制已就绪，不代表真机流畅度已确认。JsMs 是主线程提交耗时，不是 GPU 耗时或帧率。可复制此信息，不含访问 Token。';
   const text=document.createElement('textarea');text.readOnly=true;text.setAttribute('aria-label','玻璃诊断信息');text.value=JSON.stringify(report,null,2);
-  const copy=document.createElement('button');copy.type='button';copy.textContent='选中诊断信息';copy.onclick=()=>{text.focus();text.select();text.setSelectionRange(0,text.value.length)};
-  const close=document.createElement('button');close.type='button';close.textContent='关闭';close.onclick=()=>overlay.remove();
+  const copy=document.createElement('button');copy.type='button';copy.className='btn';copy.textContent='选中诊断信息';copy.onclick=()=>{text.focus();text.select();text.setSelectionRange(0,text.value.length)};
+  const close=document.createElement('button');close.type='button';close.className='btn primary';close.textContent='关闭';close.onclick=()=>overlay.remove();
   overlay.onclick=e=>{if(e.target===overlay)overlay.remove()};overlay.onkeydown=e=>{if(e.key==='Escape')overlay.remove()};
   panel.append(title,note,text,copy,close);overlay.appendChild(panel);document.body.appendChild(overlay);close.focus();
 }
@@ -1035,7 +1035,7 @@ function setMobileNav(open){
 
   function executeSwitch(){
     // iOS 首帧不能等 CSS 级联：先写底色和遮罩，再切类
-    if(sidebar){
+    if(sidebar&&root.classList.contains('liquid-glass')){
       const light=root.dataset.theme==='light';
       sidebar.style.setProperty('background',light?'rgba(255,255,255,.68)':'rgba(6,18,28,.72)','important');
       sidebar.style.setProperty('backdrop-filter','none','important');
@@ -1059,7 +1059,7 @@ function setMobileNav(open){
 }
 function toggleMobileNav(){setMobileNav(!document.body.classList.contains('nav-open'))}
 function closeMobileNav(){setMobileNav(false)}
-function gotoPage(k,section='',opts={}){closeMobileNav();if(state.dirty){const m=el('leaveModal');if(m){if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();m.style.display='flex';m._pending={k,section};requestAnimationFrame(()=>el('leaveConfirmBtn')?.focus?.());return}}if(state.bundle&&!isValidPage(k))k='welcome';if(!opts.discard)syncCurrentPageFieldsFromDom();if(k==='chatroom'){chatState._enterBottom=true}window.__pageSwitched=true;state._navigating=true;state.dirty=false;state.lastInputAt=0;clearDraft();updateRoute(k,section);render();const live=['welcome','logs','stats','debug','chatroom','store'].includes(k);/* 确认放弃改动时也要强制回读服务端，否则非 live 页面会继续显示未保存的编辑值 */Promise.resolve((live||opts.discard)?refreshAll(true):null).finally(()=>{state._navigating=false});if(k==='knowledge')loadKnowledge();if(k==='role-life')loadRoleLife();if(k==='trace'&&!traceState.openId)traceLoad()}
+function gotoPage(k,section='',opts={}){closeMobileNav();if(state.dirty){const m=el('leaveModal');if(m){if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();m.style.display='flex';m._pending={k,section};requestAnimationFrame(()=>el('leaveConfirmBtn')?.focus?.());return}}if(state.bundle&&!isValidPage(k))k='welcome';if(!opts.discard)syncCurrentPageFieldsFromDom();if(k==='chatroom'){chatState._enterBottom=true}window.__pageSwitched=true;state._navigating=true;state.dirty=false;state.lastInputAt=0;clearDraft();updateRoute(k,section);render();const live=['welcome','logs','stats','debug','chatroom','store'].includes(k);/* 确认放弃改动时也要强制回读服务端，否则非 live 页面会继续显示未保存的编辑值 */Promise.resolve((live||opts.discard)?refreshAll(true):null).finally(()=>{state._navigating=false});if(k==='knowledge'&&typeof loadKnowledge==='function'&&(typeof knowledgeLoading==='undefined'||!knowledgeLoading))loadKnowledge();if(k==='role-life')loadRoleLife(false,!roleLifeState.error);if(k==='trace'&&!traceState.openId&&!traceState.loading)traceLoad()}
 function closeSubmitModal(){const m=el('submitModal');if(!m)return;if(document.activeElement&&m.contains?.(document.activeElement))document.activeElement.blur?.();m.style.display='none'}
 function leaveCancel(){const m=el('leaveModal');if(m){if(document.activeElement&&m.contains?.(document.activeElement))document.activeElement.blur?.();m.style.display='none';m._pending=null}}
 function leaveConfirm(){const m=el('leaveModal');if(!m)return;const p=m._pending;if(document.activeElement&&m.contains?.(document.activeElement))document.activeElement.blur?.();m.style.display='none';m._pending=null;state.dirty=false;if(typeof pendingBackground!=='undefined')pendingBackground=null;if(typeof roleLifeState!=='undefined'&&roleLifeState&&roleLifeState.draft){roleLifeState.draft=null;roleLifeState.message='';roleLifeState.messageKind=''}if(typeof discardMcpDraft==='function')discardMcpDraft();traceDiscardPending();/* 确认离开=丢弃未保存改动：不同步 DOM，并强制从服务端重载 */if(p)gotoPage(p.k||p.page,p.section||'',{discard:true})}
@@ -1080,11 +1080,13 @@ const updateNavIndicator=()=>{const nav=el('nav'),items=nav?nav.querySelectorAll
 function renderConnectionStatus(){const s=state.bundle?.status||{},cs=s.connection_status||{},cfg=s.connection||{};const statusEl=el('connectionStatus'),detailEl=el('connectionDetail');if(statusEl){const text=cs.text||'未知状态';statusEl.textContent=text;statusEl.className='pill '+((cs.state==='connected')?'ok':(cs.state==='failed'||cs.state==='disconnected'||cs.state==='stopped')?'bad':'')}if(detailEl){const lines=[];if(cs.detail)lines.push(cs.detail);const endpoint=[cfg.host&&cfg.port?`${cfg.host}:${cfg.port}`:''].filter(Boolean).join(' · ');if(endpoint)lines.push(endpoint);detailEl.textContent=lines.join(' | ')||'暂无连接详情'}}
 function render(){if(!state.bundle)return;snapshotPluginConfigOpen();applyWebuiAppearance();applyRoute();const isSwitch=state._lastPage!==state.current;state._lastPage=state.current;const logScroll=captureLogScrollState();renderNav();requestAnimationFrame(updateNavIndicator);renderConnectionStatus();const ub=el('pluginUploadBtn');if(ub)ub.style.display=state.current==='store'?'':'none';const m=meta(),titleEl=el('pageTitle'),descEl=el('pageDesc'),brandEl=el('brandName'),contentEl=el('content');const isChat=state.current==='chatroom',isDebug=state.current==='debug';if(isChat&&contentEl){contentEl.classList.remove('page-anim');clearTimeout(contentEl._animTimer)}if(titleEl)titleEl.textContent=isChat?'聊天室':isDebug?'调试':m.title;if(descEl){const desc=isChat?'':isDebug?'运行资源、缓存和会话状态等可统计的全部调试信息':(Object.prototype.hasOwnProperty.call(m,'desc')?m.desc:'所有数值均可在此直接修改并保存');descEl.textContent=desc;descEl.style.display=desc?'':'none'}if(brandEl)brandEl.textContent=state.bundle.status?.project||'XcBot';if(contentEl){
   if(isSwitch&&contentEl._chatAnimRenderTimer){clearTimeout(contentEl._chatAnimRenderTimer);contentEl._chatAnimRenderTimer=null}
+  if(isSwitch)contentEl._afterPageAnim=null;
   // 只允许真实页面切换触发一次动画。refreshAll/chatBootstrap/hashchange 可能在同一帧内再次 render，
   // 不能再用全局 pageSwitched 标记，否则会把同一页重新播放一遍。
   const playAnim=!!(!isChat&&(isSwitch||!contentEl.dataset.currentPage));
   const animating=contentEl.classList.contains('page-anim');
   const forced=!!state._forceRender;
+  const animMs=document.documentElement?.dataset?.webuiVersion==='modern'?660:document.documentElement?.classList?.contains?.('liquid-glass')?1500:1100;
   // 真正切页：整页替换并只播一次动画
   if(playAnim){
     contentEl.innerHTML=isChat?renderChatroom():isDebug?renderDebug():state.current==='welcome'?renderWelcome():state.current==='stats'?renderStats():state.current==='providers'?renderProviders():state.current==='knowledge'?renderKnowledge():state.current==='persona'?renderPersona():state.current==='role-life'?renderRoleLife():state.current==='features'?renderFeatures():state.current==='agent'?renderAgent():state.current==='logs'?renderLogs():state.current==='store'?renderStore():state.current==='trace'?renderTrace():renderForm(m);
@@ -1093,9 +1095,10 @@ function render(){if(!state.bundle)return;snapshotPluginConfigOpen();applyWebuiA
     void contentEl.offsetWidth;
     contentEl.classList.add('page-anim');
     clearTimeout(contentEl._animTimer);
-    // 等 staggered delay(0.61s)+duration(0.82s) 播完再摘掉 class，避免中途被刷新掐断
-    contentEl._animTimer=setTimeout(()=>contentEl.classList.remove('page-anim'),1500);
+    // 等 staggered delay+duration 播完再摘掉 class，避免中途被刷新掐断
+    contentEl._animTimer=setTimeout(()=>{contentEl.classList.remove('page-anim');if(typeof contentEl._afterPageAnim==='function'){const fn=contentEl._afterPageAnim;contentEl._afterPageAnim=null;fn()}},animMs);
      window.__pageSwitched=false;
+    if(state.current==='knowledge'&&typeof loadKnowledge==='function'&&(typeof knowledgeLoading==='undefined'||!knowledgeLoading))loadKnowledge();
     if(state.current==='store')ensurePluginTabLoaded();
     if(state.current==='trace'&&traceState.list===null&&!traceState.loading)traceLoad();
   }else if(animating&&!isChat&&!forced){
@@ -1104,7 +1107,7 @@ function render(){if(!state.bundle)return;snapshotPluginConfigOpen();applyWebuiA
        contentEl._chatAnimRenderTimer=setTimeout(()=>{
          contentEl._chatAnimRenderTimer=null;
          if(state.bundle)render();
-       },1550);
+       },animMs+50);
      }
   }else if(state.current==='role-life'&&contentEl.dataset.currentPage==='role-life'&&!forced){
     // 生活页只由自己的数据请求与操作更新，避免全局5秒刷新打断输入/展开/滚动。
@@ -1137,7 +1140,7 @@ function render(){if(!state.bundle)return;snapshotPluginConfigOpen();applyWebuiA
       restoreTraceScroll(sc);
     }
   }else if(isChat||forced||!shouldPauseAutoRefresh()){
-    if(forced&&animating){contentEl.classList.remove('page-anim');clearTimeout(contentEl._animTimer)}
+    if(forced&&animating){contentEl.classList.remove('page-anim');clearTimeout(contentEl._animTimer);contentEl._afterPageAnim=null}
     if(isChat){
       if(isSwitch){
         chatState._enterBottom=true;
@@ -1167,8 +1170,8 @@ function render(){if(!state.bundle)return;snapshotPluginConfigOpen();applyWebuiA
       }
     }
   }
-}if(isChat)afterChatroomRender();if(state.current==='role-life'&&!roleLifeState.data&&!roleLifeState.loading&&!roleLifeState.error)requestAnimationFrame(()=>loadRoleLife());if(state.section)requestAnimationFrame(()=>scrollToRouteSection(state.section));if(state.current==='welcome'||state.current==='logs'){if(isSwitch){if(localStorage.webuiAutoScroll!=='false'){requestAnimationFrame(()=>{snapLogsToBottom();setTimeout(snapLogsToBottom,80)})}}else scheduleLogScrollAfterRender(logScroll)}}
-function renderWelcome(){const s=state.bundle.status||{},u=s.update||{},ui=s.update_install||{},cs=s.connection_status||{},cc=s.connection||{},ru=s.resource_usage||{},updateBusy=['downloading','extracting','installing','migrating','dependencies','restarting'].includes(ui.state),updatePillClass=u.status==='latest'?'ok':(u.status==='outdated'||u.status==='error'||ui.state==='error')?'bad':'';return `<div class="card"><div class="section-head"><div><h3>运行概览</h3></div><span class="pill ${cs.state==='connected'?'ok':(cs.state==='failed'||cs.state==='disconnected'||cs.state==='stopped')?'bad':''}">${esc(cs.text||'未知状态')}</span></div><div class="mini-stats"><div class="stat"><b>${esc(s.uptime_text||Math.floor((s.uptime_seconds||0)/60)+'分钟')}</b><span>运行时间</span></div><div class="stat"><b>${esc((ru.cpu_percent_normalized??ru.cpu_percent??0)+'% / '+(ru.memory_mb??0)+' MB')}</b><span>CPU/内存占用</span></div><div class="field" style="grid-column:span 2;min-height:auto;display:flex;flex-direction:column;justify-content:center"><div class="label" style="margin-bottom:6px"><span>获取更新</span><span class="pill ${updatePillClass}">${esc(ui.state&&ui.state!=='idle'?ui.text:(u.message||'暂未检查更新'))}</span></div><div class="desc" style="margin-top:0">当前 ${esc(s.version||'--')} / 最新 ${esc(u.latest_version||'--')}</div><div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px"><button class="btn" ${updateBusy?'disabled':''} onclick="checkUpdate()">检查更新</button><button class="btn primary" ${(updateBusy||!u.has_update)?'disabled':''} onclick="installUpdate()">安装更新</button></div><div class="desc">${esc(ui.detail||u.detail||u.release_name||'安装更新会自动下载、覆盖程序、迁移配置并重启。安装后需手动刷新页面。')}</div></div></div></div><div class="card half"><div class="section-head"><div><h3>详细信息</h3><p>环境与启动参数</p></div></div><div class="kv">${[['版本号',(s.project||'')+' '+(s.version||'')],['机器人名',s.bot_name],['运行目录',s.cwd],['Python',s.python],['平台',s.platform],['启动参数',JSON.stringify(s.argv||[])]].map(r=>`<div>${esc(r[0])}</div><div>${esc(r[1])}</div>`).join('')}</div></div><div class="card half"><div class="section-head"><div><h3>连接状态</h3><p>OneBot / Hyper 实时状态</p></div></div><div class="kv">${[['当前状态',cs.text||'未知状态'],['状态详情',cs.detail||'暂无'],['连接地址',(cc.host&&cc.port)?`${cc.host}:${cc.port}`:''],['监听地址',(cc.listener_host&&cc.listener_port)?`${cc.listener_host}:${cc.listener_port}`:''],['连接模式',cc.mode||'']].map(r=>`<div>${esc(r[0])}</div><div>${esc(r[1])}</div>`).join('')}</div></div><div class="card"><div class="section-head"><div><h3>最近日志</h3></div><div style="display:flex;gap:8px;flex-wrap:wrap">${renderAutoScrollToggle()}<button class="btn" onclick="gotoPage('logs')">查看全部</button></div></div>${renderLogPre(160,'recent')}</div>`}
+}if(isChat)afterChatroomRender();if(state.current==='role-life'&&!roleLifeState.data&&!roleLifeState.loading&&!roleLifeState.error)requestAnimationFrame(()=>loadRoleLife(false,true));if(state.section)requestAnimationFrame(()=>scrollToRouteSection(state.section));if(state.current==='welcome'||state.current==='logs'){if(isSwitch){if(localStorage.webuiAutoScroll!=='false'){requestAnimationFrame(()=>{snapLogsToBottom();setTimeout(snapLogsToBottom,80)})}}else scheduleLogScrollAfterRender(logScroll)}}
+function renderWelcome(){const s=state.bundle.status||{},u=s.update||{},ui=s.update_install||{},cs=s.connection_status||{},cc=s.connection||{},ru=s.resource_usage||{},updateBusy=['downloading','extracting','installing','migrating','dependencies','restarting'].includes(ui.state),updatePillClass=u.status==='latest'?'ok':(u.status==='outdated'||u.status==='error'||ui.state==='error')?'bad':'';return `<div class="card"><div class="section-head"><div><h3>运行概览</h3></div><span class="pill ${cs.state==='connected'?'ok':(cs.state==='failed'||cs.state==='disconnected'||cs.state==='stopped')?'bad':''}">${esc(cs.text||'未知状态')}</span></div><div class="mini-stats"><div class="stat"><b>${esc(s.uptime_text||Math.floor((s.uptime_seconds||0)/60)+'分钟')}</b><span>运行时间</span></div><div class="stat"><b>${esc((ru.cpu_percent_normalized??ru.cpu_percent??0)+'% / '+(ru.memory_mb??0)+' MB')}</b><span>CPU/内存占用</span></div><div class="field welcome-update-field" style="min-height:auto;display:flex;flex-direction:column;justify-content:center"><div class="label" style="margin-bottom:6px"><span>获取更新</span><span class="pill ${updatePillClass}">${esc(ui.state&&ui.state!=='idle'?ui.text:(u.message||'暂未检查更新'))}</span></div><div class="desc" style="margin-top:0">当前 ${esc(s.version||'--')} / 最新 ${esc(u.latest_version||'--')}</div><div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px"><button class="btn" ${updateBusy?'disabled':''} onclick="checkUpdate()">检查更新</button><button class="btn primary" ${(updateBusy||!u.has_update)?'disabled':''} onclick="installUpdate()">安装更新</button></div><div class="desc">${esc(ui.detail||u.detail||u.release_name||'安装更新会自动下载、覆盖程序、迁移配置并重启。安装后需手动刷新页面。')}</div></div></div></div><div class="card half"><div class="section-head"><div><h3>详细信息</h3><p>环境与启动参数</p></div></div><div class="kv">${[['版本号',(s.project||'')+' '+(s.version||'')],['机器人名',s.bot_name],['运行目录',s.cwd],['Python',s.python],['平台',s.platform],['启动参数',JSON.stringify(s.argv||[])]].map(r=>`<div>${esc(r[0])}</div><div>${esc(r[1])}</div>`).join('')}</div></div><div class="card half"><div class="section-head"><div><h3>连接状态</h3><p>OneBot / Hyper 实时状态</p></div></div><div class="kv">${[['当前状态',cs.text||'未知状态'],['状态详情',cs.detail||'暂无'],['连接地址',(cc.host&&cc.port)?`${cc.host}:${cc.port}`:''],['监听地址',(cc.listener_host&&cc.listener_port)?`${cc.listener_host}:${cc.listener_port}`:''],['连接模式',cc.mode||'']].map(r=>`<div>${esc(r[0])}</div><div>${esc(r[1])}</div>`).join('')}</div></div><div class="card"><div class="section-head"><div><h3>最近日志</h3></div><div style="display:flex;gap:8px;flex-wrap:wrap">${renderAutoScrollToggle()}<button class="btn" onclick="gotoPage('logs')">查看全部</button></div></div>${renderLogPre(160,'recent')}</div>`}
 function chartBars(items,max=0,unit='',color='linear-gradient(135deg,var(--accent),var(--accent2))'){const arr=Array.isArray(items)?items:[];const peak=max||Math.max(1,...arr.map(x=>Number(x.value)||0));return `<div style="display:grid;gap:10px">${arr.length?arr.map(x=>`<div><div style="display:flex;justify-content:space-between;gap:12px;margin-bottom:6px"><span style="font-weight:600">${esc(x.label||x.model||x.session||'-')}</span><span class="pill">${esc((x.value??x.tokens??0)+unit)}</span></div><div style="height:10px;border-radius:999px;background:var(--line);overflow:hidden"><div style="height:100%;width:${Math.max(4,Math.round(((Number(x.value??x.tokens)||0)/peak)*100))}%;background:${color};border-radius:999px"></div></div></div>`).join(''):`<div class="desc">暂无数据</div>`}</div>`}
 function chartLine(items,unit=''){const arr=Array.isArray(items)?items:[];if(!arr.length)return '<div class="desc">暂无数据</div>';const values=arr.map(x=>Number(x.value)||0),peak=Math.max(1,...values),width=640,height=170,padX=16,padTop=16,padBottom=28,innerW=width-padX*2,innerH=height-padTop-padBottom;const points=arr.map((x,i)=>{const px=padX+(arr.length===1?innerW/2:(i/(arr.length-1))*innerW);const py=padTop+innerH-(Math.min(Number(x.value)||0,peak)/peak)*innerH;return {x:px,y:py,label:String(x.label||''),value:Number(x.value)||0}});const line=points.map((p,i)=>`${i?'L':'M'}${p.x.toFixed(2)} ${p.y.toFixed(2)}`).join(' ');const area=`M${points[0].x.toFixed(2)} ${height-padBottom} `+points.map((p,i)=>`${i?'L':'M'}${p.x.toFixed(2)} ${p.y.toFixed(2)}`).join(' ')+` L${points[points.length-1].x.toFixed(2)} ${height-padBottom} Z`;const guides=[0,.25,.5,.75,1].map(r=>{const y=(padTop+innerH-(innerH*r)).toFixed(2);return `<line x1="${padX}" y1="${y}" x2="${width-padX}" y2="${y}" stroke="var(--line2)" stroke-width="1"/>`}).join('');const markers=points.map(p=>`<circle cx="${p.x.toFixed(2)}" cy="${p.y.toFixed(2)}" r="3.5" fill="var(--accent)" stroke="var(--bg1)" stroke-width="1.5"><title>${esc(p.label)}：${esc(p.value+unit)}</title></circle>`).join('');const labels=points.filter((_,i)=>arr.length<=8||i===0||i===arr.length-1||i%Math.ceil(arr.length/6)===0).map(p=>`<div style="font-size:11px;color:var(--muted);min-width:0;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.label)}</div>`).join('');return `<div style="display:grid;gap:10px"><div style="border:1px solid var(--line2);border-radius:12px;padding:12px;background:var(--glass3)"><svg viewBox="0 0 ${width} ${height}" width="100%" height="170" preserveAspectRatio="none" role="img" aria-label="趋势图">${guides}<path d="${area}" fill="rgba(var(--accent-rgb),.14)"></path><path d="${line}" fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></path>${markers}</svg><div style="display:grid;grid-template-columns:repeat(${Math.max(2,Math.min(points.filter((_,i)=>arr.length<=8||i===0||i===arr.length-1||i%Math.ceil(arr.length/6)===0).length,6))},minmax(0,1fr));gap:8px;margin-top:8px">${labels}</div></div><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">${[arr[0],arr[arr.length-1],arr.reduce((a,b)=>Number(a.value)>=Number(b.value)?a:b)].map((x,i)=>`<span class="pill">${esc((i===0?'起点':i===1?'终点':'峰值')+'：'+(x.label||'-')+' '+(x.value||0)+unit)}</span>`).join('')}</div></div>`}
 function donutSegments(items,centerLabel='调用总量'){const arr=(Array.isArray(items)?items:[]).filter(x=>Number(x.value)>0);if(!arr.length)return '<div class="desc">暂无数据</div>';const total=arr.reduce((s,x)=>s+(Number(x.value)||0),0)||1;let acc=0;const colors=['var(--accent)','var(--accent3,#a78bfa)','var(--accent2)','#fb7185','#f59e0b','#60a5fa'];const stops=[];arr.forEach((x,i)=>{const start=Math.round(acc/total*360);acc+=Number(x.value)||0;const end=Math.round(acc/total*360);stops.push(`${colors[i%colors.length]} ${start}deg ${end}deg`)});return `<div class="donut-layout"><div class="donut-chart" style="--donut-gradient:conic-gradient(${stops.join(',')})"><div class="donut-center"><div><strong>${total}</strong><span>${esc(centerLabel)}</span></div></div></div><div style="display:grid;gap:10px">${arr.map((x,i)=>{const pct=Math.round((Number(x.value)||0)/total*100);return `<div style="display:grid;gap:6px"><div style="display:flex;justify-content:space-between;gap:12px;align-items:center"><div style="display:flex;align-items:center;gap:10px"><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${colors[i%colors.length]}"></span><span>${esc(x.label)}</span></div><span class="pill">${esc(x.value)} · ${pct}%</span></div><div style="height:8px;border-radius:999px;background:var(--line);overflow:hidden"><div style="height:100%;width:${Math.max(2,pct)}%;background:${colors[i%colors.length]};border-radius:999px"></div></div></div>`}).join('')}</div></div>`}
@@ -1272,14 +1275,26 @@ function restoreTraceScroll(prev){
   requestAnimationFrame(apply);
 }
 async function traceLoad(silent){
+  const seq=traceState._loadSeq=(traceState._loadSeq||0)+1;
   traceState.loading=true;traceState.error='';
   // 不清空 list：清空会让列表闪成"正在加载…"再跳回来。
   // 首次进入时 list 本就是 null，加载态照样能显示。
   // 自动轮询（silent）不要重绘，否则每次轮询都闪一下顶部进度条。
-  if(!silent&&state.current==='trace')render();
-  try{const d=await api('/api/trace/list');traceState.list=Array.isArray(d.records)?d.records:[];traceState.savedEnabled=!!d.enabled;if(traceState.enabled===null||!traceTogglePending())traceState.enabled=!!d.enabled;traceState.total=d.count||0;traceState.span=d.span_hours;traceState.max=d.max_records||0}
-  catch(e){traceState.error=e.message;traceState.list=[]}
-  finally{traceState.loading=false;if(state.current==='trace')render()}
+  const refreshTraceUi=()=>{
+    if(state.current!=='trace')return;
+    const contentEl=el('content'),card=el('traceListCard');
+    if(!traceState.openId&&contentEl?.classList?.contains?.('page-anim')&&card){
+      card.innerHTML=renderTraceHead()+renderTraceListBody();
+      traceState.sig=traceListSignature();
+      if(typeof liquidGlassLensController!=='undefined')liquidGlassLensController.refresh();
+      return;
+    }
+    render();
+  };
+  if(!silent&&state.current==='trace')refreshTraceUi();
+  try{const d=await api('/api/trace/list');if(traceState._loadSeq!==seq)return;traceState.list=Array.isArray(d.records)?d.records:[];traceState.savedEnabled=!!d.enabled;if(traceState.enabled===null||!traceTogglePending())traceState.enabled=!!d.enabled;traceState.total=d.count||0;traceState.span=d.span_hours;traceState.max=d.max_records||0}
+  catch(e){if(traceState._loadSeq!==seq)return;traceState.error=e.message;traceState.list=[]}
+  finally{if(traceState._loadSeq===seq){traceState.loading=false;refreshTraceUi()}}
 }
 async function traceOpen(id){
   traceState.openId=id;traceState.detail=null;traceState.error='';traceState.sig='';traceState.reqOpen=false;traceState.reqAttempt=-1;traceState.ctxOpen=false;traceState.toolsOpen=false;traceState.detailLoading=true;render();
@@ -1414,7 +1429,7 @@ function renderTraceHead(){
   if(traceState.span!=null)meta.push(`覆盖约 ${esc(traceState.span)} 小时`);
   return `<div class="section-head"><div><h3>AI 对话追踪</h3><p>最多保留 ${esc(traceState.max||100)} 条（可在功能配置→系统设置调整），超出丢最旧的${meta.length?'　·　'+meta.join('　·　'):''}</p></div><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span class="desc">记录开关</span><div class="switch ${on?'on':''}" onclick="traceToggle(this)"></div>${pending}<button class="btn" onclick="traceLoad()">刷新</button><button class="btn" onclick="traceClear()">清空</button></div></div>`
 }
-function renderTraceList(){
+function renderTraceListBody(){
   let body='';
   if(traceState.error)body=`<div class="desc" style="color:var(--bad)">${esc(traceState.error)}</div>`;
   else if(traceState.list===null)body=traceLoadingBlock('正在读取追踪记录…');
@@ -1432,7 +1447,10 @@ function renderTraceList(){
       <div class="desc" style="margin-top:6px">问：${esc(r.user_preview||'--')}</div>
       <div class="desc">${r.ok?'答：'+esc(r.reply_preview||'--'):'错误：'+esc(r.error_short||'--')}</div>
     </div>`}).join('')}</div>`;
-  return `<div class="card">${renderTraceHead()}${body}</div>`
+  return body;
+}
+function renderTraceList(){
+  return `<div class="card" id="traceListCard">${renderTraceHead()}${renderTraceListBody()}</div>`
 }
 // 加载态：首次进入用进度条 + 骨架块占位；刷新已有列表时只在顶部走进度条，
 // 不把已经显示出来的内容替换掉（那样会闪一下，翻到一半的位置也丢了）。
@@ -1622,7 +1640,7 @@ function animateSubtab(panel){
   void panel.offsetWidth;
   panel.classList.add('subtab-enter');
   panel.onanimationend=panel.onanimationcancel=event=>{
-    if(event.target!==panel||!['subtab-content-in','glass-subtab-content-in'].includes(event.animationName))return;
+    if(event.target!==panel||!['subtab-content-in','glass-subtab-content-in','modern-subtab-hold'].includes(event.animationName))return;
     panel.classList.remove('subtab-enter');
     panel.onanimationend=panel.onanimationcancel=null;
   };
@@ -1789,11 +1807,51 @@ async function detectProviderModels(i){
   }finally{if(providerDetections.get(id)===request)providerDetections.delete(id);refreshProviderDetectionUi()}
 }
 let knowledgeDocs=[];
+let knowledgeLoaded=false,knowledgeLoading=false,knowledgeError='',knowledgeSeq=0;
 let knowledgeUploadState={active:false,name:'',phase:''};
-async function loadKnowledge(){try{knowledgeDocs=await api('/api/knowledge/documents');forceRender()}catch(e){toast(e.message,false)}}
-async function uploadKnowledgeFile(input){const file=input?.files?.[0];if(!file)return;if(knowledgeUploadState.active){toast('已有文档正在索引，请稍后再上传',false);return}if(file.size>16*1024*1024){toast('文件超过 16MB 限制',false);return}knowledgeUploadState={active:true,name:file.name,phase:'正在读取文件…'};forceRender();try{const text=await new Promise((ok,bad)=>{const r=new FileReader();r.onload=()=>ok(String(r.result||'').split(',',2)[1]||'');r.onerror=bad;r.readAsDataURL(file)});knowledgeUploadState.phase='正在上传并建立索引…';forceRender();let path='/api/knowledge/documents/upload';try{const caps=await api('/api/knowledge/capabilities');if(caps?.upload_path)path=caps.upload_path}catch(e){throw new Error('当前运行的 WebUI 后端版本不支持知识库上传，请重启机器人后再试')}const result=await api(path,{method:'POST',body:JSON.stringify({filename:file.name,content_b64:text})});const warning=String(result?.warning||'').trim();const status=String(result?.status||'');const message=status==='indexing'?'文档已接收，索引正在进行中，请稍后刷新':(warning?('文档已建立全文索引；'+warning):'文档已上传并完成索引');toast(message,true);await loadKnowledge()}catch(e){toast(e.message,false);await loadKnowledge()}finally{knowledgeUploadState={active:false,name:'',phase:''};input.value='';forceRender()}}
+function refreshKnowledgeDocsUi(){
+  if(state.current!=='knowledge')return;
+  const card=el('knowledgeDocsCard');
+  if(card&&'innerHTML'in card){
+    card.innerHTML=renderKnowledgeDocsCardInner();
+    if(typeof liquidGlassLensController!=='undefined')liquidGlassLensController.refresh();
+    return;
+  }
+  const contentEl=el('content');
+  if(contentEl&&contentEl.classList?.contains?.('page-anim')){
+    contentEl._afterPageAnim=()=>{if(state.current==='knowledge')refreshKnowledgeDocsUi()};
+    return;
+  }
+  forceRender();
+}
+async function loadKnowledge(){
+  const seq=++knowledgeSeq;
+  knowledgeLoading=true;knowledgeError='';
+  try{
+    const docs=await api('/api/knowledge/documents');
+    if(seq!==knowledgeSeq)return;
+    knowledgeDocs=Array.isArray(docs)?docs:[];
+    knowledgeLoaded=true;
+    refreshKnowledgeDocsUi();
+  }catch(e){
+    if(seq===knowledgeSeq){
+      knowledgeError=String(e?.message||e||'读取失败');
+      refreshKnowledgeDocsUi();
+      toast(e.message,false);
+    }
+  }finally{
+    if(seq===knowledgeSeq)knowledgeLoading=false;
+  }
+}
+async function uploadKnowledgeFile(input){const file=input?.files?.[0];if(!file)return;if(knowledgeUploadState.active){toast('已有文档正在索引，请稍后再上传',false);return}if(file.size>16*1024*1024){toast('文件超过 16MB 限制',false);return}knowledgeUploadState={active:true,name:file.name,phase:'正在读取文件…'};refreshKnowledgeDocsUi();try{const text=await new Promise((ok,bad)=>{const r=new FileReader();r.onload=()=>ok(String(r.result||'').split(',',2)[1]||'');r.onerror=bad;r.readAsDataURL(file)});knowledgeUploadState.phase='正在上传并建立索引…';refreshKnowledgeDocsUi();let path='/api/knowledge/documents/upload';try{const caps=await api('/api/knowledge/capabilities');if(caps?.upload_path)path=caps.upload_path}catch(e){throw new Error('当前运行的 WebUI 后端版本不支持知识库上传，请重启机器人后再试')}const result=await api(path,{method:'POST',body:JSON.stringify({filename:file.name,content_b64:text})});const warning=String(result?.warning||'').trim();const status=String(result?.status||'');const message=status==='indexing'?'文档已接收，索引正在进行中，请稍后刷新':(warning?('文档已建立全文索引；'+warning):'文档已上传并完成索引');toast(message,true);await loadKnowledge()}catch(e){toast(e.message,false);await loadKnowledge()}finally{knowledgeUploadState={active:false,name:'',phase:''};input.value='';refreshKnowledgeDocsUi()}}
 async function deleteKnowledgeDocument(id){if(!confirm('确定删除这份知识库文档？'))return;try{await api('/api/knowledge/documents/delete',{method:'POST',body:JSON.stringify({document_id:id})});toast('文档已删除');await loadKnowledge()}catch(e){toast(e.message,false)}}
-function renderKnowledge(){const m=meta(),v=state.bundle.form_values||{},docs=Array.isArray(knowledgeDocs)?knowledgeDocs:[],uploading=knowledgeUploadState.active;return `<div class="card"><div class="section-head"><div><h3>知识库设置</h3><p>向量模式默认开启；关闭后自动使用 SQLite FTS 全文检索。</p></div></div><div class="form-grid">${(m.fields||[]).map(f=>renderField(f,v[f.path])).join('')}</div></div><div class="card"><div class="section-head"><div><h3>文档</h3><p>支持 TXT、Markdown、PDF（仅可提取文字的 PDF；扫描件不支持 OCR）。</p></div><label class="btn primary ${uploading?'disabled':''}">${uploading?'索引中…':'上传文档'}<input type="file" accept=".txt,.md,.markdown,.pdf" style="display:none" ${uploading?'disabled':''} onchange="uploadKnowledgeFile(this)"></label></div>${uploading?`<div class="desc" style="margin-bottom:10px">${esc(knowledgeUploadState.name)}：${esc(knowledgeUploadState.phase)} 请勿重复上传。</div>`:''}${docs.length?`<div style="display:grid;gap:8px">${docs.map(d=>{const modeText=d.index_mode==='vector'?'向量':'全文';const tail=d.error?`<span style="color:var(--bad)">${esc(d.error)}</span>`:(d.warning?`<span style="color:var(--warn,#e0a030)">${esc(d.warning)}</span>`:'');return `<div class="field" style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap"><div><b>${esc(d.name)}</b><div class="desc">${esc(d.status)} · ${esc(modeText)}检索 · ${esc(d.chunks||0)} 个片段${tail?' · ':''}${tail}</div></div><button class="btn" onclick="deleteKnowledgeDocument('${esc(d.id)}')">删除</button></div>`}).join('')}</div>`:'<div class="desc">暂无文档。上传后会自动建立向量索引；未配置嵌入模型或关闭向量模式时仍可使用 SQLite FTS 检索。</div>'}</div>`}
+function renderKnowledgeDocsCardInner(){
+  const docs=Array.isArray(knowledgeDocs)?knowledgeDocs:[],uploading=knowledgeUploadState.active;
+  const body=uploading?`<div class="desc" style="margin-bottom:10px">${esc(knowledgeUploadState.name)}：${esc(knowledgeUploadState.phase)} 请勿重复上传。</div>`:'';
+  const listHtml=docs.length?`<div style="display:grid;gap:8px">${docs.map(d=>{const modeText=d.index_mode==='vector'?'向量':'全文';const tail=d.error?`<span style="color:var(--bad)">${esc(d.error)}</span>`:(d.warning?`<span style="color:var(--warn,#e0a030)">${esc(d.warning)}</span>`:'');return `<div class="field" style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap"><div><b>${esc(d.name)}</b><div class="desc">${esc(d.status)} · ${esc(modeText)}检索 · ${esc(d.chunks||0)} 个片段${tail?' · ':''}${tail}</div></div><button class="btn" data-kb-delete="${esc(d.id)}" onclick="deleteKnowledgeDocument(this.dataset.kbDelete)">删除</button></div>`}).join('')}</div>`:((!knowledgeLoaded&&!knowledgeError)?'<div class="desc">正在读取文档列表…</div>':(knowledgeError?`<div class="desc" style="color:var(--bad)">${esc(knowledgeError)}</div>`:'<div class="desc">暂无文档。上传后会自动建立向量索引；未配置嵌入模型或关闭向量模式时仍可使用 SQLite FTS 检索。</div>'));
+  return `<div class="section-head"><div><h3>文档</h3><p>支持 TXT、Markdown、PDF（仅可提取文字的 PDF；扫描件不支持 OCR）。</p></div><label class="btn primary ${uploading?'disabled':''}">${uploading?'索引中…':'上传文档'}<input type="file" accept=".txt,.md,.markdown,.pdf" style="display:none" ${uploading?'disabled':''} onchange="uploadKnowledgeFile(this)"></label></div>${body}${listHtml}`;
+}
+function renderKnowledge(){const m=meta(),v=state.bundle.form_values||{};return `<div class="card"><div class="section-head"><div><h3>知识库设置</h3><p>向量模式默认开启；关闭后自动使用 SQLite FTS 全文检索。</p></div></div><div class="form-grid">${(m.fields||[]).map(f=>renderField(f,v[f.path])).join('')}</div></div><div class="card" id="knowledgeDocsCard">${renderKnowledgeDocsCardInner()}</div>`}
 function personaEditId(){const v=state.bundle.form_values||{},presets=Array.isArray(v['Others.personality_presets'])?v['Others.personality_presets']:[];if(!presets.length)return '';if(state.personaEditId&&presets.some(p=>p.id===state.personaEditId))return state.personaEditId;return v['Others.active_personality_preset']||presets[0].id}
 function renderPersona(){const v=state.bundle.form_values||{},presets=Array.isArray(v['Others.personality_presets'])?v['Others.personality_presets']:[],active=v['Others.active_personality_preset']||(presets[0]?.id||''),privateActive=v['Others.private_personality_preset']||'',groupActive=v['Others.group_personality_preset']||'',editId=personaEditId(),cur=presets.find(x=>x.id===editId)||presets[0]||{id:'default',name:'默认',prompt:v['Others.personality_prompt']||''};const opts=(sel,follow)=>`${follow?`<option value="" ${sel===''?'selected':''}>跟随默认</option>`:''}${presets.map(p=>`<option value="${esc(p.id)}" ${p.id===sel?'selected':''}>${esc(p.name||p.id)}</option>`).join('')}`;return `<div class="card"><div class="section-head"><div><h3>人格设定</h3><p>选择预设并编辑人设，私聊和群聊可分别指定</p></div><button class="btn primary" onclick="addPersonaPreset()">新增预设</button></div><div class="field" style="margin-bottom:14px"><div class="label"><span>使用人格</span></div><div class="persona-picker"><label>默认<select onchange="setPersonaActive('Others.active_personality_preset',this.value)">${opts(active,false)}</select></label><label>私聊<select onchange="setPersonaActive('Others.private_personality_preset',this.value)">${opts(privateActive,true)}</select></label><label>群聊<select onchange="setPersonaActive('Others.group_personality_preset',this.value)">${opts(groupActive,true)}</select></label></div><div class="desc">私聊 / 群聊选「跟随默认」时沿用默认人格；WebUI 聊天室使用私聊人格。</div></div><div class="split-pane"><div class="split-pane-list">${presets.map(p=>`<button class="btn ${p.id===cur.id?'primary':''}" style="text-align:left" data-pp-act="select" data-pp-id="${esc(p.id)}">${esc(p.name||p.id)}${p.id===active?' ·默认':''}</button>`).join('')}</div><div class="field"><div class="label"><span>编辑人设：${esc(cur.name||cur.id)}</span><span><button class="btn" data-pp-act="rename" data-pp-id="${esc(cur.id)}">重命名</button> <button class="btn" data-pp-act="remove" data-pp-id="${esc(cur.id)}">删除</button></span></div><textarea style="min-height:420px" data-pp-act="prompt" data-pp-id="${esc(cur.id)}">${esc(cur.prompt||'')}</textarea><div class="desc">可使用 {bot_name} 与 {user_name} 占位符</div></div></div></div>`}
 function setPersonaActive(path,id){setValue(path,id);if(path==='Others.active_personality_preset'){const p=(state.bundle.form_values['Others.personality_presets']||[]).find(x=>x.id===id);if(p)setValue('Others.personality_prompt',p.prompt||'')}forceRender()}
@@ -1902,7 +1960,7 @@ function scrollToRouteSection(section){const safe=String(section||'').replace(/[
 function enabledEmbeddingProviders(){return providers().filter(p=>p.id&&Array.isArray(p.embedding_models)&&p.embedding_models.some(m=>m.enabled!==false&&m.name))}
 function renderEmbeddingProviderSelect(path,value,id){const items=enabledEmbeddingProviders();return `<select id="${id}" onchange="setValue('${path}',this.value);forceRender()"><option value="">请选择</option>${items.map(p=>`<option value="${esc(p.id)}" ${String(p.id)===String(value)?'selected':''}>${esc(p.id)}</option>`).join('')}</select>`}
 function enabledEmbeddingModels(){const out=[];enabledEmbeddingProviders().forEach(p=>(p.embedding_models||[]).forEach(m=>{if(m.enabled!==false&&m.name)out.push({provider_id:p.id,model:m.name,label:providerModelLabel(p.id,m.name)})}));return out}
-function renderEmbeddingModelRefSelect(path,value,id){const items=enabledEmbeddingModels();return `<select id="${id}" onchange="setValue('${path}',this.value)"><option value="">请选择向量模型</option>${items.map(m=>`<option value="${esc(m.label)}" ${String(m.label)===String(value)?'selected':''}>${esc(m.label)}</option>`).join('')}</select>`}
+function renderEmbeddingModelRefSelect(path,value,id){const items=enabledEmbeddingModels(),cur=String(value??'');const extra=cur&&!items.some(m=>String(m.label)===cur)?`<option value="${esc(cur)}" selected>${esc(cur)}（当前不可用）</option>`:'';return `<select id="${id}" onchange="setValue('${path}',this.value)"><option value="">请选择向量模型</option>${items.map(m=>`<option value="${esc(m.label)}" ${String(m.label)===cur?'selected':''}>${esc(m.label)}</option>`).join('')}${extra}</select>`}
 // 数值滑块：拖动时实时预览，右侧显示当前值。
 // 用 input 事件而不是 change，拖到什么程度就看到什么效果。
 function renderRangeField(f,v,id){
@@ -1917,7 +1975,7 @@ function setRangeValue(path,input){
   if(out)out.textContent=String(value);
   setValue(path,value);
 }
-function renderField(f,v,compact=false,flat=false){const id='f_'+f.path.replace(/[^a-zA-Z0-9]/g,'_');let input='';if(f.type==='bool')input=`<div class="switch ${v?'on':''}" onclick="setBool('${f.path}',this)"></div>`;else if(f.type==='select')input=`<select id="${id}" onchange="setValue('${f.path}',this.value)">${(f.options||[]).map(o=>`<option value="${esc(o)}" ${String(o)===String(v)?'selected':''}>${esc(o)}</option>`).join('')}</select>`;else if(f.type==='multimodal_model')input=renderMultimodalModelSelect(f.path,v,id);else if(f.type==='embedding_model_ref')input=renderEmbeddingModelRefSelect(f.path,v,id);else if(f.type==='background_image')input=renderBackgroundImageField(f.path,v,id);else if(f.type==='list')input=`<textarea ${compact?'style="min-height:84px"':''} id="${id}" oninput="setValue('${f.path}',this.value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean))">${esc(Array.isArray(v)?v.join('\n'):(v??''))}</textarea>`;else if(f.type==='textarea')input=`<textarea ${compact?'style="min-height:84px"':'style="min-height:280px"'} id="${id}" oninput="setValue('${f.path}',this.value)">${esc(v??'')}</textarea>`;else if(f.type==='endpoints')input=renderEndpointsEditor(v||[]);else if(f.type==='range')input=renderRangeField(f,v,id);else{input=`<input id="${id}" type="${f.type==='password'?'password':f.type==='number'?'number':'text'}" step="any" ${f.min!=null?`min="${f.min}"`:''} ${f.max!=null?`max="${f.max}"`:''} value="${esc(v??'')}" oninput="setValue('${f.path}',${f.type==='number'?'num(this.value)':'this.value'})">`;if(f.type==='password')input=`<div class="pwd-wrap">${input}<button class="pwd-eye" type="button" title="显示" aria-label="显示或隐藏内容" onclick="togglePwdField('${id}',this)">${SVG_EYE}</button></div>`}return `<div class="${flat?'setting-row':'field'}"><div class="label"><span>${esc(f.label)}</span>${f.type==='bool'?input:''}</div>${f.type==='bool'?'':input}<div class="desc">${esc(f.desc||f.path)}</div></div>`}
+function renderField(f,v,compact=false,flat=false){const id='f_'+f.path.replace(/[^a-zA-Z0-9]/g,'_');let input='',extraDesc='';if(f.type==='bool')input=`<div class="switch ${v?'on':''}" onclick="setBool('${f.path}',this)"></div>`;else if(f.type==='select')input=`<select id="${id}" onchange="setValue('${f.path}',this.value)">${(f.options||[]).map(o=>`<option value="${esc(o)}" ${String(o)===String(v)?'selected':''}>${esc(o)}</option>`).join('')}</select>`;else if(f.type==='multimodal_model'){input=renderMultimodalModelSelect(f.path,v,id);if(typeof getMultimodalModels==='function'&&!getMultimodalModels().length)extraDesc='先在「提供商」页勾选模型的「识图」选项并保存，即可在此选择。'}else if(f.type==='embedding_model_ref')input=renderEmbeddingModelRefSelect(f.path,v,id);else if(f.type==='background_image')input=renderBackgroundImageField(f.path,v,id);else if(f.type==='list')input=`<textarea ${compact?'style="min-height:84px"':''} id="${id}" oninput="setValue('${f.path}',this.value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean))">${esc(Array.isArray(v)?v.join('\n'):(v??''))}</textarea>`;else if(f.type==='textarea')input=`<textarea ${compact?'style="min-height:84px"':'style="min-height:280px"'} id="${id}" oninput="setValue('${f.path}',this.value)">${esc(v??'')}</textarea>`;else if(f.type==='endpoints')input=renderEndpointsEditor(v||[]);else if(f.type==='range')input=renderRangeField(f,v,id);else{input=`<input id="${id}" type="${f.type==='password'?'password':f.type==='number'?'number':'text'}" step="any" ${f.min!=null?`min="${f.min}"`:''} ${f.max!=null?`max="${f.max}"`:''} value="${esc(v??'')}" oninput="setValue('${f.path}',${f.type==='number'?'num(this.value)':'this.value'})">`;if(f.type==='password')input=`<div class="pwd-wrap">${input}<button class="pwd-eye" type="button" title="显示" aria-label="显示或隐藏内容" onclick="togglePwdField('${id}',this)">${SVG_EYE}</button></div>`}const descHtml=esc(f.desc||f.path)+(extraDesc?(f.desc||f.path?'<br>':'')+esc(extraDesc):'');return `<div class="${flat?'setting-row':'field'}"><div class="label"><span>${esc(f.label)}</span>${f.type==='bool'?input:''}</div>${f.type==='bool'?'':input}<div class="desc">${descHtml}</div></div>`}
 // 密码类字段的显示/隐藏。图标用 SVG 而不是 emoji，并在 CSS 里关掉 Edge 自带的
 // ::-ms-reveal，否则输入框右侧会同时出现浏览器的眼睛和我们的眼睛。
 const SVG_EYE='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>';
@@ -2062,7 +2120,7 @@ async function flushPendingBackground(){
   const d=await api('/api/webui/background/upload',{method:'POST',body:JSON.stringify(payload)});
   if(state.bundle?.form_values)state.bundle.form_values['WebUI.background_image']=d?.path||'';
 }
-function renderMultimodalModelSelect(path,v,id){const models=getMultimodalModels();const value=String(v??'');const options=['',...models];if(value&&!models.includes(value))options.push(value);return `<select id="${id}" onchange="setValue('${path}',this.value)">${options.map(o=>`<option value="${esc(o)}" ${String(o)===value?'selected':''}>${esc(o||'不启用识图转述')}</option>`).join('')}</select>${models.length?'':`<div class="desc" style="margin-top:8px">先在「提供商」页勾选模型的「识图」选项并保存，即可在此选择。</div>`}`}
+function renderMultimodalModelSelect(path,v,id){const models=getMultimodalModels();const value=String(v??'');const options=['',...models];if(value&&!models.includes(value))options.push(value);return `<select id="${id}" onchange="setValue('${path}',this.value)">${options.map(o=>`<option value="${esc(o)}" ${String(o)===value?'selected':''}>${esc(o||'不启用识图转述')}</option>`).join('')}</select>`}
 function renderEndpointsEditor(list){const rows=(Array.isArray(list)?list:[]).map((ep,i)=>`<div class="field" style="padding:12px"><div class="label"><span>接口 #${i+1}</span><button class="btn" type="button" onclick="removeEndpoint(${i})">删除</button></div><input id="ep_base_${i}" placeholder="base_url" value="${esc(ep.base_url||'')}" oninput="updateEndpoint(${i},'base_url',this.value)"><div style="height:8px"></div><input id="ep_model_${i}" placeholder="model" value="${esc(ep.model||'')}" oninput="updateEndpoint(${i},'model',this.value)"><div style="height:8px"></div><label style="display:flex;align-items:center;gap:10px;margin:6px 0 10px 0"><input id="ep_mm_${i}" type="checkbox" ${ep.supports_multimodal?'checked':''} onchange="updateEndpoint(${i},'supports_multimodal',this.checked)"><span>支持识图</span></label><textarea id="ep_keys_${i}" style="min-height:84px" placeholder="keys，一行一个" oninput="updateEndpoint(${i},'keys',this.value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean))">${esc(Array.isArray(ep.keys)?ep.keys.join('\n'):'')}</textarea></div>`).join('');return `<div style="display:grid;gap:10px">${rows||'<div class="desc">暂无接口，点击下方按钮新增</div>'}<button class="btn" type="button" onclick="addEndpoint()">新增大模型接口</button></div>`}
 function updateEndpoint(index,key,value){const arr=Array.isArray(state.bundle.form_values['Others.llm_endpoints'])?[...state.bundle.form_values['Others.llm_endpoints']]:[];arr[index]=Object.assign({base_url:'',model:'',keys:[],supports_multimodal:false},arr[index]||{});arr[index][key]=value;setValue('Others.llm_endpoints',arr)}
 function addEndpoint(){const arr=Array.isArray(state.bundle.form_values['Others.llm_endpoints'])?[...state.bundle.form_values['Others.llm_endpoints']]:[];arr.push({base_url:'',model:'',keys:[],supports_multimodal:false});setValue('Others.llm_endpoints',arr);forceRender()}
@@ -2074,7 +2132,7 @@ async function saveAll(silent=false){
     return;
   }
   if(!state.bundle||state.saving)return;
-  state.saving=true;
+  state.saving=true;state._refreshSeq=(state._refreshSeq||0)+1;
   const save=el('saveState');if(save)save.textContent='正在保存...';
   try{
     syncCurrentPageFieldsFromDom();saveDraft();await flushPendingBackground();
@@ -2097,6 +2155,7 @@ async function saveAll(silent=false){
         if(Object.prototype.hasOwnProperty.call(current,key))target[key]=current[key];else delete target[key];
       }
     }
+    state._refreshSeq=(state._refreshSeq||0)+1;
     clearDraft();state.bundle=saved;seedPluginConfigValues();await traceSavePending();if(typeof saveMcpPending==='function')await saveMcpPending();
     state.dirty=hasPending||(typeof mcpState!=='undefined'&&!!mcpState.dirty);state.lastInputAt=state.dirty?Date.now():0;if(state.dirty)saveDraft();forceRender();
     if(!silent)toast(state.dirty?'已保存，仍有未保存修改':'已同步',true);
@@ -2104,7 +2163,7 @@ async function saveAll(silent=false){
 }
 function isEditingField(){const el=document.activeElement;return !!(el&&['INPUT','TEXTAREA','SELECT'].includes(el.tagName))}
 function shouldPauseAutoRefresh(){if(shouldAutoRefreshPage())return !!isEditingField();return !!(state.dirty||isEditingField()||(Date.now()-(state.lastInputAt||0)<15000))}
-async function refreshAll(force=false){if(!force&&!shouldAutoRefreshPage())return;if(shouldPauseAutoRefresh()&&!force)return;try{const uiPath=state.current==='logs'?'/api/ui-state?log_limit=1000':'/api/ui-state';const data=await api(uiPath);state.apiFailCount=0;if(shouldPauseAutoRefresh()&&!force)return;applyDraft(data);adoptProviderIdentities(providers(),data.form_values?.['Others.llm_providers']||[]);state.bundle=data;seedPluginConfigValues();const installState=data?.status?.update_install?.state||'';if(['restarting','idle'].includes(installState)&&state.expectedReloadAfterUpdate){scheduleReloadAfterUpdate()}if(state.current==='chatroom'&&el('chatMsgs')){applyWebuiAppearance();renderConnectionStatus()}else render();const save=el('saveState');if(save&&!state.dirty)save.textContent='已同步'}catch(e){state.apiFailCount=(state.apiFailCount||0)+1;if(state.expectedReloadAfterUpdate&&state.apiFailCount>=2)scheduleReloadAfterUpdate();if(!state.expectedReloadAfterUpdate)toast(e.message,false)}}
+async function refreshAll(force=false){if(!force&&!shouldAutoRefreshPage())return;if(state.saving&&!force)return;if(shouldPauseAutoRefresh()&&!force)return;const seq=state._refreshSeq=(state._refreshSeq||0)+1;try{const uiPath=state.current==='logs'?'/api/ui-state?log_limit=1000':'/api/ui-state';const data=await api(uiPath);state.apiFailCount=0;if(state.saving||seq!==state._refreshSeq)return;if(shouldPauseAutoRefresh()&&!force)return;applyDraft(data);adoptProviderIdentities(providers(),data.form_values?.['Others.llm_providers']||[]);state.bundle=data;seedPluginConfigValues();const installState=data?.status?.update_install?.state||'';if(['restarting','idle'].includes(installState)&&state.expectedReloadAfterUpdate){scheduleReloadAfterUpdate()}if(state.current==='chatroom'&&el('chatMsgs')){applyWebuiAppearance();renderConnectionStatus()}else render();const save=el('saveState');if(save&&!state.dirty)save.textContent='已同步'}catch(e){if(seq!==state._refreshSeq)return;state.apiFailCount=(state.apiFailCount||0)+1;if(state.expectedReloadAfterUpdate&&state.apiFailCount>=2)scheduleReloadAfterUpdate();if(!state.expectedReloadAfterUpdate)toast(e.message,false)}}
 let chatState={sessions:[],current:null,session:null,models:[],personas:[],loading:false,stream:localStorage.webuiChatStream!=='0',requests:Object.create(null),errors:Object.create(null),attachments:Object.create(null),drafts:Object.create(null),reasonOpen:Object.create(null),activityOpen:Object.create(null),toolOpen:Object.create(null)};
 const CHAT_ICONS={
   spark:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/><path d="M19 3v4"/><path d="M21 5h-4"/></svg>',
@@ -2304,7 +2363,8 @@ function renderActivityGroup(sid,key,items,isLive){
         </div>`;
       }
       const m=chatToolMeta(item.name,item.arguments);
-      const tKey=key+'_tl_'+(item.call_id||idx),tOpen=chatToolOpen(sid,tKey);
+      const safeCallId=item.call_id?encodeURIComponent(String(item.call_id)).replace(/'/g,'%27'):idx;
+      const tKey=key+'_tl_'+safeCallId,tOpen=chatToolOpen(sid,tKey);
       const stCls=item.status==='running'?'is-running':(item.status==='error'||item.status==='cancelled'||item.ok===false)?'is-error':'is-ok';
       const badge=chatToolResultBadge(item),dur=item.duration_ms?chatFmtDuration(item.duration_ms):'';
       const argFmt=chatFormatToolPayload(item.arguments),resText=String(item.result||'');
@@ -2368,7 +2428,7 @@ function renderReasonBlock(sid,idx,text,streaming,durationMs){
 const chatRequest=(id=chatState.current)=>id?chatState.requests[id]||null:null;
 const chatAttachments=(id=chatState.current)=>id?(chatState.attachments[id]||(chatState.attachments[id]=[])):[];
 function chatRememberDraft(value){if(chatState.current)chatState.drafts[chatState.current]=String(value||'')}
-async function chatApi(path,opt={}){opt.headers=Object.assign({'Content-Type':'application/json','X-WebUI-Token':token()},opt.headers||{});const r=await fetch(path,opt),j=await r.json().catch(()=>({ok:false,error:'请求失败'}));if(r.status===401){localStorage.removeItem('webuiToken');location.href='/auth/login';throw new Error('请先登录')}if(!j.ok)throw new Error(j.error||'请求失败');return j.data??j}
+async function chatApi(path,opt={}){opt.headers=Object.assign({'Content-Type':'application/json','X-WebUI-Token':token()},opt.headers||{});const r=await fetch(path,opt),j=await r.json().catch(()=>({ok:false,error:'请求失败'}));if(r.status===401){localStorage.removeItem('webuiToken');try{localStorage.removeItem('xcbotAppearanceCache')}catch(e){}location.href='/auth/login';throw new Error('请先登录')}if(!j.ok)throw new Error(j.error||'请求失败');return j.data??j}
 function renderChatroom(){const req=chatRequest(),ownSending=!!req,error=chatState.errors[chatState.current]||'',errorHtml=error?`<div class="desc" style="margin-bottom:12px;color:var(--red,#f87171);white-space:pre-wrap">${esc(error)}</div>`:'';return `${errorHtml}<div class="chatroom"><div class="chat-side"><button class="btn primary" onclick="chatNew()">＋ 新建会话</button><div class="sess-list" id="sessList">${renderSessList()}</div></div><div class="chat-main" ondragenter="chatDragEnter(event)" ondragover="chatDragOver(event)" ondragleave="chatDragLeave(event)" ondrop="chatDrop(event)"><div class="chat-drop-mask" id="chatDropMask"><div class="chat-drop-box"><span class="chat-drop-ic">${CHAT_ICONS.paperclip}</span><div class="chat-drop-t">松开即可导入文件或图片</div><div class="chat-drop-sub">支持图片、PDF、DOCX、XLSX 及各类文本 / 代码文件</div></div></div><div class="chat-head"><select id="chatModel" onchange="chatPickModel(this.value)">${renderModelOptions()}</select><select id="chatPersona" onchange="chatPickPersona(this.value)" ${chatState.session?'':'disabled'} title="切换人格：下一条消息起用新人格，历史对话保留">${renderPersonaOptions()}</select><span class="pill" style="margin-left:auto">${chatState.session?esc(chatState.session.title||'新会话'):'未选择会话'}</span></div><div class="chat-msgs" id="chatMsgs">${renderChatMsgs()}</div><div class="chat-composer"><input id="chatFileInput" type="file" multiple style="display:none" onchange="chatPickFiles(this.files);this.value=''">${renderChatFiles()}<div class="chat-input"><button class="chat-icon" title="导入文件或图片（支持拖拽与粘贴）" onclick="el('chatFileInput')?.click()">＋</button><textarea id="chatInput" placeholder=" " oninput="chatRememberDraft(this.value);chatAutoGrow(this)" onpaste="chatPaste(event)" onkeydown="chatInputKey(event)" ${chatState.session?'':'disabled'}>${esc(chatState.drafts[chatState.current]||'')}</textarea><button class="chat-icon ${chatState.stream?'on':''}" title="${chatState.stream?'流式输出已开启':'流式输出已关闭'}" onclick="chatToggleStream()">~</button><button class="btn primary chat-send ${ownSending?'stop':''}" id="chatSendBtn" onclick="${ownSending?'chatStop()':'chatSend()'}" ${chatState.session?'':'disabled'} title="${ownSending?'停止':'发送'}">${ownSending?'■':'↑'}</button></div></div></div></div>`}
 function renderModelOptions(){const ms=chatState.models||[];if(!ms.length)return '<option value="">未配置模型</option>';const cur=chatState.session?.model||ms[0].model;return ms.map(m=>`<option value="${esc(m.model)}" ${m.model===cur?'selected':''}>${esc(m.model)}${m.supports_multimodal?' · 识图':''}${m.in_rotation===false?' · 未轮换':''}</option>`).join('')}
 function renderPersonaOptions(){const ps=chatState.personas||[];const list=ps.length?ps:[{id:'',name:'跟随默认人格'}];const cur=String(chatState.session?.persona||'');return list.map(p=>`<option value="${esc(p.id)}" ${String(p.id)===cur?'selected':''}>${esc(p.name)}</option>`).join('')}
@@ -2862,10 +2922,10 @@ function ensurePluginTabLoaded(){if(_pluginTab==='config'){if(_pluginSchemas===n
 function switchPluginTab(tab){
   if(!['config','store'].includes(tab)||tab===_pluginTab)return;
   snapshotPluginConfigOpen();_pluginTab=tab;const panel=el('pluginPanel');
-  if(panel){panel.innerHTML=tab==='config'?renderPluginConfig():renderPluginStore();el('pluginTabs')?.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('primary',b.dataset.tab===tab));animateSubtab(panel)}
+  if(panel){panel.closest?.('.plugin-root')?.classList?.add('no-page-anim');panel.innerHTML=tab==='config'?renderPluginConfig():renderPluginStore();el('pluginTabs')?.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('primary',b.dataset.tab===tab));animateSubtab(panel)}
   ensurePluginTabLoaded();
 }
-function refreshPluginPanel(tab){const panel=el('pluginPanel');if(state.current==='store'&&_pluginTab===tab&&panel){snapshotPluginConfigOpen();panel.innerHTML=tab==='config'?renderPluginConfig():renderPluginStore()}}
+function refreshPluginPanel(tab){const panel=el('pluginPanel');if(state.current==='store'&&_pluginTab===tab&&panel){snapshotPluginConfigOpen();panel.closest?.('.plugin-root')?.classList?.add('no-page-anim');panel.innerHTML=tab==='config'?renderPluginConfig():renderPluginStore()}}
 function renderStore(){
   return `<div class="plugin-root"><div class="subtab-nav" id="pluginTabs"><button class="btn ${_pluginTab==='config'?'primary':''}" data-tab="config" onclick="switchPluginTab(this.dataset.tab)">插件配置</button><button class="btn ${_pluginTab==='store'?'primary':''}" data-tab="store" onclick="switchPluginTab(this.dataset.tab)">插件下载</button></div><div class="subtab-panel plugin-panel" id="pluginPanel">${_pluginTab==='config'?renderPluginConfig():renderPluginStore()}</div></div>`;
 }
@@ -2906,7 +2966,7 @@ function renderPluginConfig(){
         return `<div class="setting-row plugin-setting-row"><div class="label"><span>${esc(label)}</span></div><input type="number" id="${inputId}" value="${esc(cur??'')}" ${spec.min!=null?`min="${esc(spec.min)}"`:''} ${spec.max!=null?`max="${esc(spec.max)}"`:''} step="${esc(spec.step??'any')}" ${data} oninput="_pluginCfgSyncInput(this.dataset.name,this.dataset.key,this)"><div class="desc">${esc(desc)}</div></div>`;
       }
       if(typ==='select'&&Array.isArray(spec.options)){
-        const opts=spec.options.map(o=>`<option value="${esc(o)}" ${o===cur?'selected':''}>${esc(o)}</option>`).join('');
+        const opts=spec.options.map(o=>`<option value="${esc(o)}" ${String(o)===String(cur??'')?'selected':''}>${esc(o)}</option>`).join('');
         return `<div class="setting-row plugin-setting-row"><div class="label"><span>${esc(label)}</span></div><select id="${inputId}" ${data} oninput="_pluginCfgSyncInput(this.dataset.name,this.dataset.key,this)">${opts}</select><div class="desc">${esc(desc)}</div></div>`;
       }
       if(typ==='textarea'){
@@ -2959,7 +3019,7 @@ function renderPluginStore(){
   const list=_storeList;
   if(list===null)return `<div class="card"><div class="section-head"><div><h3>插件下载</h3><p>来自 Qzy327422/XcBot-Plugins</p></div><button class="btn" onclick="loadStore()">刷新</button></div><div class="desc" style="margin-top:16px">正在加载…</div></div>`;
   if(list&&list.error)return `<div class="card"><div class="section-head"><div><h3>插件下载</h3></div><button class="btn" onclick="loadStore()">重试</button></div><div class="desc" style="color:var(--red,#f87171)">${esc(list.error)}</div></div>`;
-  return `<div class="card"><div class="section-head"><div><h3>插件下载</h3><p>来自 Qzy327422/XcBot-Plugins · ${list.length} 个插件</p></div><button class="btn" onclick="loadStore()">刷新</button></div><div style="display:grid;gap:12px;margin-top:8px">${(list||[]).map(p=>`<div class="field" style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center"><div><div style="font-weight:900">${esc(p.name)} <span class="pill">${esc('v'+p.version)}</span>${p.installed?'<span class="pill ok" style="margin-left:6px">已安装</span>':''}</div><div class="desc">${esc(p.description||'')} — 作者：${esc(p.author||'-')}</div></div>${p.installed?`<div style="display:flex;gap:6px"><button class="btn" id="storeReload_${esc(p.name)}" data-name="${esc(p.name)}" onclick="storeReload(this.dataset.name)">重载</button><button class="btn" id="storeBtn_${esc(p.name)}" data-name="${esc(p.name)}" onclick="storeUninstall(this.dataset.name)" style="color:var(--bad,#f87171)">卸载</button></div>`:`<button class="btn primary" id="storeBtn_${esc(p.name)}" data-name="${esc(p.name)}" data-path="${esc(p.path||'')}" onclick="storeInstall(this.dataset.name,this.dataset.path)">安装</button>`}</div>`).join('')||'<div class="desc">暂无插件</div>'}</div><details style="margin-top:16px"><summary class="desc" style="cursor:pointer;user-select:none">如何向插件商店提交插件？</summary><div class="desc" style="margin-top:8px;line-height:1.8"><div style="margin-bottom:12px"><button class="btn primary" onclick="el('submitModal').style.display='flex'">点我提交插件</button></div><div style="margin:8px 0 8px;font-weight:800;color:var(--text)">手动提交 ▼</div>1. Fork <b>https://github.com/Qzy327422/XcBot-Plugins</b><br>2. 在 <code>plugins/</code> 下新建文件夹，名称即插件名<br>3. 创建入口文件 <code>setup.py</code> 或 <code>main.py</code>，实现 <code>TRIGGHT_KEYWORD</code> 和 <code>on_message</code><br>4. 同目录添加 <code>metadata.yaml</code>：<br><pre style="background:var(--bg0);padding:8px;border-radius:8px;margin:4px 0">name: your_plugin\nversion: 1.0.0\ndescription: 插件描述\nauthor: 你的名字\nentry: setup.py</pre>5. （可选）让插件支持配置：在 metadata.yaml 加 <code>config_schema</code> 字段<br>6. 提交 Pull Request</div></details></div>`;
+  return `<div class="card"><div class="section-head"><div><h3>插件下载</h3><p>来自 Qzy327422/XcBot-Plugins · ${list.length} 个插件</p></div><button class="btn" onclick="loadStore()">刷新</button></div><div style="display:grid;gap:12px;margin-top:8px">${(list||[]).map(p=>`<div class="field" style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center"><div><div style="font-weight:900">${esc(p.name)} <span class="pill">${esc('v'+p.version)}</span>${p.installed?'<span class="pill ok" style="margin-left:6px">已安装</span>':''}</div><div class="desc">${esc(p.description||'')} — 作者：${esc(p.author||'-')}</div></div>${p.installed?`<div style="display:flex;gap:6px"><button class="btn" id="storeReload_${esc(p.name)}" data-name="${esc(p.name)}" onclick="storeReload(this.dataset.name)">重载</button><button class="btn is-danger" id="storeBtn_${esc(p.name)}" data-name="${esc(p.name)}" onclick="storeUninstall(this.dataset.name)" style="color:var(--bad,#f87171)">卸载</button></div>`:`<button class="btn primary" id="storeBtn_${esc(p.name)}" data-name="${esc(p.name)}" data-path="${esc(p.path||'')}" onclick="storeInstall(this.dataset.name,this.dataset.path)">安装</button>`}</div>`).join('')||'<div class="desc">暂无插件</div>'}</div><details style="margin-top:16px"><summary class="desc" style="cursor:pointer;user-select:none">如何向插件商店提交插件？</summary><div class="desc" style="margin-top:8px;line-height:1.8"><div style="margin-bottom:12px"><button class="btn primary" onclick="el('submitModal').style.display='flex'">点我提交插件</button></div><div style="margin:8px 0 8px;font-weight:800;color:var(--text)">手动提交 ▼</div>1. Fork <b>https://github.com/Qzy327422/XcBot-Plugins</b><br>2. 在 <code>plugins/</code> 下新建文件夹，名称即插件名<br>3. 创建入口文件 <code>setup.py</code> 或 <code>main.py</code>，实现 <code>TRIGGHT_KEYWORD</code> 和 <code>on_message</code><br>4. 同目录添加 <code>metadata.yaml</code>：<br><pre style="background:var(--bg0);padding:8px;border-radius:8px;margin:4px 0">name: your_plugin\nversion: 1.0.0\ndescription: 插件描述\nauthor: 你的名字\nentry: setup.py</pre>5. （可选）让插件支持配置：在 metadata.yaml 加 <code>config_schema</code> 字段<br>6. 提交 Pull Request</div></details></div>`;
 }
 function loadStore(){
   if(_storeFlight)return _storeFlight;
@@ -2995,15 +3055,23 @@ function roleLifeLeave(){
   if(roleLifeHasDraft()&&!confirm('角色生活设置尚未保存，离开会放弃这些修改，继续？'))return false;
   roleLifeState.draft=null;roleLifeState.message='';return true
 }
-function roleLifeRender(){
+function roleLifeRender(opts={}){
   if(state.current!=='role-life')return;
   const root=el('section_role_life');
   if(!root){render();return}
+  const hadCards=!!root.querySelector?.('.card');
+  const contentEl=el('content');
+  const pageAnimating=!!contentEl?.classList?.contains?.('page-anim');
+  if(opts&&opts.deferDuringPageAnim&&pageAnimating&&hadCards){
+    contentEl._afterPageAnim=()=>{if(state.current==='role-life'){roleLifeRender();if(typeof opts.onAfterRender==='function')opts.onAfterRender()}};
+    return;
+  }
   const main=root.closest('.main'),scroll=main?.scrollTop;
   const focus=document.activeElement,focusId=root.contains(focus)?focus.id:'';
   let selection=null;try{if(focusId)selection=[focus.selectionStart,focus.selectionEnd]}catch(e){}
   const expanded=[...root.querySelectorAll('details[open][data-life-detail]')].map(n=>n.dataset.lifeDetail);
   const enteringId=root.querySelector?.('.subtab-enter')?.id||'';
+  if(hadCards&&pageAnimating)root.classList?.add('no-page-anim');
   if('innerHTML'in root)root.innerHTML=renderRoleLifeInner();
   else if('outerHTML'in root)root.outerHTML=renderRoleLife();
   const replacement=el('section_role_life');
@@ -3046,7 +3114,7 @@ function roleLifeEditable(){const d=roleLifeState.data;return !!(d&&d.editable&&
 function roleLifeVisibleRecord(){return roleLifeState.tab==='jobs'?'jobs':roleLifeState.tab==='experiences'?(roleLifeState.subTab||'activity'):roleLifeState.tab==='today'&&roleLifeState.todayTab==='plans'?'plans':null}
 async function loadRoleLife(force=false,silent=false){
   if((roleLifeState.loading&&!force)||roleLifeState.saving)return;
-  const generation=roleLifeState.generation||0,identity=roleLifeIdentity();
+  const generation=roleLifeState.generation||0,identity=roleLifeIdentity(),hadDataBefore=!!roleLifeState.data;
   const sequence=roleLifeState.sequence=(roleLifeState.sequence||0)+1;
   roleLifeState.loading=true;roleLifeState.error='';
   if(!silent)roleLifeRender();
@@ -3076,9 +3144,17 @@ async function loadRoleLife(force=false,silent=false){
   }catch(e){if(roleLifeCurrent(generation,identity)&&roleLifeState.sequence===sequence)roleLifeState.error=String(e.message||e)}
   finally{
     if((accepted||(roleLifeCurrent(generation,identity)))&&roleLifeState.sequence===sequence){
-      roleLifeState.loading=false;roleLifeRender();
+      roleLifeState.loading=false;
       const kind=roleLifeVisibleRecord();
-      if(accepted&&kind&&(force||changed||!roleLifeState.records[kind]))roleLifeLoadRecords(kind);
+      const needRecords=!!(accepted&&kind&&(force||changed||!roleLifeState.records[kind]));
+      if(hadDataBefore&&!force){
+        const willDefer=!!(el('content')?.classList?.contains?.('page-anim')&&el('section_role_life')?.querySelector?.('.card'));
+        roleLifeRender({deferDuringPageAnim:true,onAfterRender:needRecords?()=>roleLifeLoadRecords(kind):null});
+        if(!willDefer&&needRecords)roleLifeLoadRecords(kind);
+      }else{
+        roleLifeRender();
+        if(needRecords)roleLifeLoadRecords(kind);
+      }
     }
   }
 }
@@ -3224,6 +3300,7 @@ function roleLifeRegenerate(){return roleLifeAction('regenerate_plan')}
 function roleLifeEnqueue(kind,args){return roleLifeAction('enqueue',args?{kind,args}:{kind})}
 function roleLifeRetry(jobId){return roleLifeAction('retry',{job_id:String(jobId||'')})}
 function roleLifeOpenPlanEditor(itemId=''){
+  roleLifeState._expOpenSeq=(roleLifeState._expOpenSeq||0)+1;
   const items=(roleLifeState.data?.status?.plan?.items)||[];
   const found=itemId?items.find(i=>String(i.id)===String(itemId)):null;
   roleLifeState.expEditor=null;
@@ -3266,6 +3343,7 @@ function roleLifeFindExpText(expId){
   return recHit?String(recHit.text||''):'';
 }
 async function roleLifeOpenExpEditor(expId='',planItemId=''){
+  const gen=roleLifeState.generation||0,ident=roleLifeIdentity(),openSeq=roleLifeState._expOpenSeq=(roleLifeState._expOpenSeq||0)+1;
   roleLifeState.planEditor=null;
   let targetExpId=String(expId||'');
   if(!targetExpId&&planItemId){
@@ -3278,6 +3356,7 @@ async function roleLifeOpenExpEditor(expId='',planItemId=''){
       let page=1,pages=1;
       do{
         const data=await api(roleLifeUrl('/api/role-life/records',{kind:'experiences',page,page_size:50}),{cache:'no-store'});
+        if(!roleLifeCurrent(gen,ident)||roleLifeState._expOpenSeq!==openSeq)return;
         if(data?.corrupt||data?.read_error||data?.error)throw Error(data.error||'读取记录失败');
         const hit=(data?.items||[]).find(r=>String(r.id)===targetExpId);
         if(hit){text=String(hit.text||'');break;}
@@ -3285,15 +3364,17 @@ async function roleLifeOpenExpEditor(expId='',planItemId=''){
         page++;
       }while(page<=pages);
     }catch(e){
-      toast('读取原经历失败，请稍后重试',false);
+      if(roleLifeCurrent(gen,ident)&&roleLifeState._expOpenSeq===openSeq)toast('读取原经历失败，请稍后重试',false);
       return;
     }
+    if(!roleLifeCurrent(gen,ident)||roleLifeState._expOpenSeq!==openSeq)return;
     if(!text){toast('未找到原经历内容，请刷新后重试',false);return;}
   }
+  if(!roleLifeCurrent(gen,ident)||roleLifeState._expOpenSeq!==openSeq)return;
   roleLifeState.expEditor={experience_id:targetExpId,plan_item_id:String(planItemId||''),text};
   roleLifeRender();
 }
-function roleLifeCancelExpEditor(){roleLifeState.expEditor=null;roleLifeRender()}
+function roleLifeCancelExpEditor(){roleLifeState._expOpenSeq=(roleLifeState._expOpenSeq||0)+1;roleLifeState.expEditor=null;roleLifeRender()}
 async function roleLifeSaveExpEditor(){
   const text=String(el('lifeExpText')?.value??roleLifeState.expEditor?.text??'').trim();
   if(roleLifeState.expEditor)roleLifeState.expEditor.text=text;
@@ -3571,7 +3652,7 @@ function roleLifeDraftReset(){
 function roleLifeSelector(){return ''}
 function renderRoleLifeInner(){
   const d=roleLifeState.data;
-  if(!d&&roleLifeState.loading)return `<div class="life-loading-page"><span class="life-loader"></span><strong>正在读取角色生活</strong><p>正在加载本地生活档案…</p></div>`;
+  if(!d&&(roleLifeState.loading||!roleLifeState.error))return `<div class="life-loading-page"><span class="life-loader"></span><strong>正在读取角色生活</strong><p>正在加载本地生活档案…</p></div>`;
   if(!d)return `<div class="life-error-page">${roleLifeNotice(roleLifeState.error||'角色生活暂时无法读取','error')}<button type="button" class="btn" onclick="loadRoleLife(true)">重新读取</button></div>`;
   const s=d.status||{},corrupt=s.corrupt||s.read_error,editable=roleLifeEditable(),draft=roleLifeDraftValues();
   const masterOn=!!draft.enabled;
@@ -3651,14 +3732,23 @@ function mcpDraft(){if(!mcpState.draft)mcpState.draft=JSON.parse(JSON.stringify(
 function markMcpDirty(){mcpState.dirty=true;markAgentDirty()}
 function discardMcpDraft(){mcpState.draft=null;mcpState.dirty=false}
 let _pendingRenderTimer=null;
-function renderAfterAnim(){
+function renderAfterAnim(expectedPage=''){
+  if(expectedPage&&state.current!==expectedPage){clearTimeout(_pendingRenderTimer);_pendingRenderTimer=null;return}
   // 切页动画期间 render() 会跳过同页 DOM 替换（见 render 里的 animating 分支），
   // 异步数据恰好在这 1 秒内返回时更新就被静默丢掉了。等动画播完再渲染。
   const c=el('content');
   if(c&&c.classList.contains('page-anim')){
     clearTimeout(_pendingRenderTimer);
-    _pendingRenderTimer=setTimeout(renderAfterAnim,120);
+    _pendingRenderTimer=setTimeout(()=>renderAfterAnim(expectedPage),120);
     return;
+  }
+  if(expectedPage==='agent'&&(state.agentSettingsTab||'tools')==='mcp'){
+    const panel=el('agentSettingsPanel');
+    if(panel&&'innerHTML'in panel){
+      panel.innerHTML=renderMcpPanel();
+      if(typeof liquidGlassLensController!=='undefined')liquidGlassLensController.refresh();
+      return;
+    }
   }
   forceRender()
 }
@@ -3669,7 +3759,7 @@ async function loadMcp(force=false){
   // 重新发一次请求。错误信息由 renderMcpPanel 的 warn 分支显示出来。
   try{mcpState.data=await api('/api/agent/mcp');if(!mcpState.dirty)mcpState.draft=null}
   catch(e){mcpState.data={available:false,error:'读取 MCP 状态失败：'+e.message,servers:{},registered_tools:[]}}
-  finally{mcpState.loading=false;mcpState.loaded=true;if(state.current==='agent')renderAfterAnim()}
+  finally{mcpState.loading=false;mcpState.loaded=true;if(state.current==='agent')renderAfterAnim('agent')}
 }
 function renderMcpPanel(){
   const gate=(state.bundle.agent_tools||{}).mcp_tools;
@@ -3840,6 +3930,8 @@ async function submitNewToken(){
       return;
     }
     if (e.key === 'Enter' && isVisible('leaveModal')) {
+      const active = document.activeElement, lm = el('leaveModal');
+      if (active && lm && lm.contains(active) && active.tagName === 'BUTTON' && active.id !== 'leaveConfirmBtn') return;
       e.preventDefault();
       leaveConfirm();
     }

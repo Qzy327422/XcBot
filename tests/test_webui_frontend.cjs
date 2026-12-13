@@ -1435,6 +1435,218 @@ test('Phase 4 WebUI/RoleLife: Agent卡全员同步、多模态渲染、MCP SSE�
   assert.equal(h.json('roleLifeState.page').dream,1);
 });
 
+test('知识库页切页与直达渲染保留 page-anim 且局部刷新文档卡，去重请求并安全转义删除按钮', async () => {
+  const h=harness();
+  vm.runInContext(section('function gotoPage(','function render(){'),h.context);
+  vm.runInContext(section('function render(){','function renderWelcome('),h.context);
+  vm.runInContext(section('let knowledgeDocs=[];','function personaEditId('),h.context);
+  vm.runInContext(section('function renderField(','function renderAutoScrollToggle('),h.context);
+  vm.runInContext(section('function getMultimodalModels(','function renderEndpointsEditor('),h.context);
+  vm.runInContext(section('function enabledEmbeddingProviders(','function renderRangeField('),h.context);
+  const contentNode=node();
+  contentNode.dataset={};
+  const docsCardNode=node();
+  h.nodes.set('content',contentNode);
+  h.nodes.set('knowledgeDocsCard',docsCardNode);
+  h.context.document.activeElement=null;
+  h.context.document.querySelectorAll=()=>[];
+  let kbCalls=0;
+  const kbDeferred=deferred();
+  h.context.api=async url=>{
+    if(url==='/api/knowledge/documents'){kbCalls++;return kbDeferred.promise;}
+    return {};
+  };
+  h.run(`
+    snapshotPluginConfigOpen=()=>{};applyWebuiAppearance=()=>{};applyRoute=()=>{};
+    captureLogScrollState=()=>({});renderNav=()=>{};renderConnectionStatus=()=>{};
+    isValidPage=()=>true;clearDraft=()=>{};closeMobileNav=()=>{};updateRoute=(k)=>{state.current=k};
+    syncCurrentPageFieldsFromDom=()=>{};refreshAll=async()=>{};loadRoleLife=()=>{};traceDiscardPending=()=>{};
+    meta=()=>({key:'knowledge',title:'知识库',desc:'',fields:[{path:'KnowledgeBase.enabled',label:'启用知识库',type:'bool',desc:''}]});
+    state.current='welcome';state._lastPage='welcome';
+    state.bundle.ui_schema=[{key:'knowledge',title:'知识库',fields:[]}];
+    gotoPage('knowledge');
+  `);
+  // 切页后应保留 page-anim，且 render() 与 gotoPage() 不重复发请求
+  assert.equal(contentNode.classList.contains('page-anim'),true);
+  assert.equal(kbCalls,1);
+  assert.match(contentNode.innerHTML,/id="knowledgeDocsCard"/);
+  assert.match(contentNode.innerHTML,/正在读取文档列表/);
+
+  // 数据到达后仅局部更新文档卡片，不打断 #content.page-anim，也安全使用 data-kb-delete
+  kbDeferred.resolve([{id:"bad'\"id",name:'doc.md',status:'ready',index_mode:'fts',chunks:3}]);
+  await new Promise(r=>setTimeout(r,0));
+  assert.equal(contentNode.classList.contains('page-anim'),true);
+  assert.match(docsCardNode.innerHTML,/doc\.md/);
+  assert.match(docsCardNode.innerHTML,/data-kb-delete=/);
+  assert.doesNotMatch(docsCardNode.innerHTML,/deleteKnowledgeDocument\('/);
+
+  // 直接刷新/首次加载停留在 knowledge 时，render() 也应触发一次 loadKnowledge
+  kbCalls=0;
+  h.nodes.set('content',Object.assign(node(),{dataset:{}}));
+  h.context.api=async url=>{if(url==='/api/knowledge/documents')kbCalls++;return []};
+  h.run(`state._lastPage=null;state.current='knowledge';knowledgeLoaded=false;knowledgeLoading=false;render();`);
+  assert.equal(kbCalls,1);
+});
+
+test('角色生活页切页不再触发二次入场动画：首访显示加载态、回访延后静默刷新、交互加 no-page-anim', async () => {
+  const h=roleLifeHarness();
+  vm.runInContext(section('function gotoPage(','function render(){'),h.context);
+  vm.runInContext(section('function render(){','function renderWelcome('),h.context);
+  const timers=[];
+  h.context.setTimeout=(fn,ms)=>{const id=timers.length+1;timers.push({id,fn,ms,cleared:false});return id};
+  h.context.clearTimeout=id=>{const t=timers.find(x=>x.id===id);if(t)t.cleared=true};
+  const contentNode=node();
+  contentNode.dataset={};
+  h.nodes.set('content',contentNode);
+  h.context.document.activeElement=null;
+  h.context.document.querySelectorAll=()=>[];
+  h.run(`
+    snapshotPluginConfigOpen=()=>{};applyWebuiAppearance=()=>{};applyRoute=()=>{};
+    captureLogScrollState=()=>({});renderNav=()=>{};renderConnectionStatus=()=>{};
+    isValidPage=()=>true;clearDraft=()=>{};closeMobileNav=()=>{};updateRoute=(k)=>{state.current=k};
+    syncCurrentPageFieldsFromDom=()=>{};refreshAll=async()=>{};traceDiscardPending=()=>{};
+    meta=()=>({key:'role-life',title:'角色生活',desc:'',fields:[]});
+    state.current='welcome';state._lastPage='welcome';
+  `);
+
+  // 1) 首访（data=null 且无 error）：立即渲染加载页而不是错误页
+  const firstFetch=deferred();
+  h.context.api=()=>firstFetch.promise;
+  h.run(`gotoPage('role-life');`);
+  assert.match(contentNode.innerHTML,/正在读取角色生活/);
+  assert.doesNotMatch(contentNode.innerHTML,/角色生活暂时无法读取/);
+  firstFetch.resolve(roleLifeSample());
+  await new Promise(r=>setTimeout(r,0));
+  assert.ok(h.json('roleLifeState.data'));
+  assert.equal(h.run('roleLifeState.loading'),false);
+
+  // 2) 回访（已有 data）：静默请求，在 page-anim 期间返回时延后到动画结束后再刷新，避免打断/重播动画
+  const rootNode=Object.assign(node(),{
+    closest:()=>null,contains:()=>false,querySelectorAll:()=>[],
+    querySelector:sel=>sel==='.card'?{}:null,
+  });
+  h.nodes.set('section_role_life',rootNode);
+  const revisitFetch=deferred();
+  let revisitCalls=0;
+  h.context.api=()=>{revisitCalls++;return revisitFetch.promise;};
+  h.run(`state.current='welcome';state._lastPage='welcome';gotoPage('role-life');`);
+  assert.equal(revisitCalls,1);
+  assert.equal(contentNode.classList.contains('page-anim'),true);
+  // 交互渲染在 page-anim 期间会标记 no-page-anim，防止 Modern 模式下卡片重播入场动画
+  h.run(`roleLifeRender();`);
+  assert.equal(rootNode.classList.contains('no-page-anim'),true);
+
+  rootNode.innerHTML='';
+  const updated=roleLifeSample();updated.status.state_version=99;
+  revisitFetch.resolve(updated);
+  await new Promise(r=>setTimeout(r,0));
+  // 仍在动画期，不应立即重写 DOM
+  assert.equal(rootNode.innerHTML,'');
+  // 动画计时器到点后自动摘除 page-anim 并执行延后的刷新
+  const animTimer=[...timers].reverse().find(t=>!t.cleared&&(t.ms===660||t.ms===1100||t.ms===1500));
+  assert.ok(animTimer,'应调度页面入场动画结束定时器');
+  animTimer.fn();
+  assert.equal(contentNode.classList.contains('page-anim'),false);
+  assert.match(rootNode.innerHTML,/role-life-bar/);
+  assert.equal(h.json('roleLifeState.data.status.state_version'),99);
+
+  // 3) 经验编辑器异步回包乱序或取消后不应覆盖新状态
+  const slow=deferred(),fast=deferred();
+  let callIdx=0;
+  h.context.api=()=>++callIdx===1?slow.promise:fast.promise;
+  h.run(`roleLifeState.records={activity:{items:[]},diary:{items:[]},dream:{items:[]}};`);
+  const p1=h.run(`roleLifeOpenExpEditor('exp-old','')`);
+  const p2=h.run(`roleLifeOpenExpEditor('exp-new','')`);
+  fast.resolve({items:[{id:'exp-new',text:'最新经历'}],pages:1});
+  await p2;
+  slow.resolve({items:[{id:'exp-old',text:'过期经历'}],pages:1});
+  await p1;
+  assert.equal(h.json('roleLifeState.expEditor').experience_id,'exp-new');
+  assert.equal(h.json('roleLifeState.expEditor').text,'最新经历');
+});
+
+test('插件面板、Modern has-bg 子标签动画、Trace/MCP 并发守卫与字段回归校验', async () => {
+  const h=harness();
+  vm.runInContext(section('function animateSubtab(','function switchProviderTab('),h.context);
+  vm.runInContext(section('let traceState=','// 自检结果存在这里'),h.context);
+  vm.runInContext(section('function renderField(','function renderAutoScrollToggle('),h.context);
+  vm.runInContext(section('function getMultimodalModels(','function renderEndpointsEditor('),h.context);
+  vm.runInContext(section('function enabledEmbeddingProviders(','function renderRangeField('),h.context);
+  vm.runInContext(section('const AGENT_LEVEL_LABEL=','// ==================== 首次设置访问 Token'),h.context);
+
+  // 1) switchPluginTab / refreshPluginPanel 标记 .plugin-root.no-page-anim，防止 Modern 下二次动画
+  const pluginRoot=node();
+  const pluginPanel=Object.assign(node(),{closest:sel=>sel==='.plugin-root'?pluginRoot:null});
+  h.nodes.set('pluginPanel',pluginPanel);
+  h.run(`state.current='store';_pluginSchemas={};switchPluginTab('store');`);
+  assert.equal(pluginRoot.classList.contains('no-page-anim'),true);
+  pluginRoot.classList.remove('no-page-anim');
+  h.run(`refreshPluginPanel('store');`);
+  assert.equal(pluginRoot.classList.contains('no-page-anim'),true);
+  // 卸载按钮带 is-danger 语义类
+  h.run(`_storeList=[{name:'demo',version:'1.0.0',installed:true}];`);
+  assert.match(h.run(`renderPluginStore()`),/class="btn is-danger"/);
+
+  // 2) animateSubtab 识别 modern-subtab-hold 并清理 .subtab-enter；CSS 覆盖全部 5 个子面板
+  const animPanel=node();
+  h.run(`animateSubtab`)(animPanel);
+  assert.equal(animPanel.classList.contains('subtab-enter'),true);
+  animPanel.onanimationend({target:animPanel,animationName:'modern-subtab-hold'});
+  assert.equal(animPanel.classList.contains('subtab-enter'),false);
+  assert.match(css,/@keyframes modern-subtab-hold/);
+  assert.match(css,/html\[data-webui-version="modern"\]\.has-bg :is\(#pluginPanel, \.role-life-panel, #agentSettingsPanel, #life-day-panel, #life-record-panel\)\.subtab-enter:has\(\.card\)/);
+
+  // 3) renderEmbeddingModelRefSelect 保留当前不可用已保存值；renderField 对 multimodal_model 只生成一个 .desc
+  const embHtml=h.run(`renderEmbeddingModelRefSelect('KnowledgeBase.embedding_model_ref','old/emb','f_emb')`);
+  assert.match(embHtml,/old\/emb（当前不可用）/);
+  const mmHtml=h.run(`renderField({path:'Others.api_multimodal_model',label:'识图模型',type:'multimodal_model',desc:'主模型说明'})`);
+  assert.equal((mmHtml.match(/class="desc"/g)||[]).length,1);
+  assert.match(mmHtml,/先在「提供商」页勾选模型的「识图」选项并保存/);
+
+  // 4) renderAfterAnim('agent') 切页后丢弃过期渲染，不误覆盖新页面
+  let forced=0;
+  h.context.forceRender=()=>{forced++};
+  h.nodes.set('content',node());
+  h.run(`state.current='welcome';renderAfterAnim('agent');`);
+  assert.equal(forced,0);
+
+  // 5) saveAll 期间返回的历史 refreshAll 响应不得覆盖刚保存的新配置
+  const slowRefresh=deferred(),saveDone=deferred();
+  h.context.api=(url,opt)=>opt?.method==='POST'?saveDone.promise:slowRefresh.promise;
+  vm.runInContext(section('function isEditingField(','let chatState='),h.context);
+  const refreshP=h.run(`syncCurrentPageFieldsFromDom=()=>{};state.dirty=false;state.current='welcome';state.bundle={form_values:{marker:'init'},feature_switches:{},agent_tools:{}};refreshAll(true);`);
+  const saveP=h.run(`state.bundle.form_values.marker='edited';saveAll(true);`);
+  saveDone.resolve({form_values:{marker:'saved'},feature_switches:{},agent_tools:{}});
+  await saveP;
+  slowRefresh.resolve({form_values:{marker:'stale'},feature_switches:{},agent_tools:{}});
+  await refreshP;
+  assert.equal(h.json('state.bundle.form_values.marker'),'saved');
+
+  // 6) 401 登出清空 xcbotAppearanceCache，防止残留带 token 的背景缓存 URL
+  const apiHarness=harness();
+  const removed=[];
+  apiHarness.context.localStorage={getItem(){return null},setItem(){},removeItem(k){removed.push(k)}};
+  apiHarness.context.location={href:''};
+  apiHarness.context.fetch=async()=>({status:401,json:async()=>({ok:false})});
+  await assert.rejects(()=>apiHarness.run(`api('/api/ui-state')`),/请先登录/);
+  assert.ok(removed.includes('webuiToken')&&removed.includes('xcbotAppearanceCache'));
+
+  // 7) CSS 与登录页关键回归检查
+  assert.match(css,/color-scheme:\s*dark/);
+  assert.match(css,/color-scheme:\s*light/);
+  assert.match(css,/html\[data-webui-version="modern"\] \.pwd-wrap input\s*\{\s*padding-right:\s*44px/);
+  assert.match(css,/\.btn\.primary\.chat-send\.stop/);
+  assert.match(css,/\.toast\{[^}]*z-index:\s*10010/);
+  assert.doesNotMatch(css,/html\.has-bg\[data-webui-preset\]/);
+  assert.match(css,/html:not\(\[data-webui-version="modern"\]\) \.btn:not\(\.primary\):not\(\.life-btn-accent\)/);
+  assert.match(css,/html\[data-theme="light"\]:not\(\[data-webui-version="modern"\]\) \.btn:not\(\.primary\):not\(\.life-btn-accent\)/);
+  assert.match(css,/html\[data-theme="light"\]:not\(\.liquid-glass\):not\(\[data-webui-version="modern"\]\) \.card/);
+  assert.match(css,/html\[data-theme="light"\]:not\(\.liquid-glass\):not\(\[data-webui-version="modern"\]\) \.field/);
+  const webuiPy=fs.readFileSync(path.join(__dirname,'../webui.py'),'utf8');
+  assert.match(webuiPy,/html:not\(\[data-theme="light"\]\):not\(\[data-webui-version="modern"\]\)\[data-webui-preset="aurora"\]/);
+  assert.match(webuiPy,/html\[data-webui-version="modern"\]\[data-webui-preset="midnight"\]/);
+});
+
 (async()=>{
   let passed=0;
   for(const [name,fn] of tests){try{await fn();console.log(`ok ${++passed} - ${name}`)}catch(e){console.error(`FAIL - ${name}`);throw e;}}
