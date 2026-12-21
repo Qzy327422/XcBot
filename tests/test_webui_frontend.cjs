@@ -145,11 +145,31 @@ test('archive history renders strict safe list/timeline, failed status, object s
   assert.doesNotMatch(css,/\.stats-metrics\{grid-template-columns:repeat\(auto-fit/);
   assert.match(css,/\.stats-metrics\{grid-template-columns:repeat\(6,minmax\(0,1fr\)\)\}\s*@media\(max-width:1320px\)\{\.stats-metrics\{grid-template-columns:repeat\(3,minmax\(0,1fr\)\)\}\}\s*@media\(max-width:720px\)\{\.stats-metrics\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)\}\}/);
   assert.match(css,/html\[data-webui-version="modern"\] \.stat\s*\{[^}]*flex-direction:\s*column-reverse;\s*justify-content:\s*flex-end;/);
-  // Full-width layout and bounded scrolling CSS
+  // Full-width layout, liquid-glass panel integration, and bounded scrolling CSS
+  assert.match(source,/const selector='[^']*\.archive-filters,\.archive-list,\.archive-thread/);
+  assert.match(css,/html\.gpu-liquid-glass\.liquid-glass :is\([^)]*\.archive-filters,\.archive-list,\.archive-thread/);
+  assert.match(css,/html\.liquid-glass \.card::after[^}]*\.archive-filters::after,\.archive-list::after|html\.liquid-glass \.card::after,html\.liquid-glass \.topbar::after[^}]*html\.liquid-glass \.archive-filters::after,html\.liquid-glass \.archive-list::after,html\.liquid-glass \.archive-thread::after/);
   assert.match(css,/\.archive-page\{[^}]*grid-column:1\/-1/);
   assert.match(css,/\.archive-layout\{[^}]*height:clamp\(/);
   assert.match(css,/\.archive-timeline\{[^}]*overflow-y:auto/);
   assert.match(css,/\.archive-layout\.show-thread \.archive-list\{display:none\}/);assert.match(css,/\.archive-back\{display:none!important;/);
+  // Silent auto-refresh detects new sessions/messages without flashing loading or overwriting older-page reading
+  let silentCalls=0;
+  h.run(`archiveState.sessions=[];archiveState.total=0;archiveState.selected=null;archiveState._loadedOlder=false;archiveState.loading=false;archiveState.messagesLoading=false;archiveState.permissionDenied=false;`);
+  h.context.api=async url=>{
+    silentCalls++;
+    if(url.startsWith('/api/archive/accounts'))return {items:[{account_id:'bot-live',message_count:9}]};
+    if(url.startsWith('/api/archive/sessions'))return {items:[{account_id:'bot-live',chat_type:'private',chat_id:'262647115',chat_name:'喵酱',message_count:9,last_message_at:1700000999}],total:1,offset:0};
+    return {items:[{id:99,direction:'outgoing',status:'sent',sender_name:'Bot',text:'自动刷新的新消息',media:[],timestamp:1700000999}],total:1,next_before_id:null};
+  };
+  await h.run('archiveSilentRefresh()');
+  assert.equal(h.json('archiveState.sessions').length,1);
+  assert.equal(h.run('archiveState.sessions[0].chat_id'),'262647115');
+  h.run('archiveState.selected=archiveState.sessions[0];archiveState.messages=[];archiveState.messageTotal=0;');
+  await h.run('archiveSilentRefresh()');
+  assert.equal(h.json('archiveState.messages').length,1);
+  assert.equal(h.run('archiveState.messages[0].text'),'自动刷新的新消息');
+  assert.ok(silentCalls>=3);
 });
 
 test('trace source tabs classify only explicit source values and survive animation-phase traceLoad refresh', async () => {
@@ -174,6 +194,12 @@ test('trace source tabs classify only explicit source values and survive animati
   assert.match(cardNode.innerHTML,/系统/);
   assert.match(cardNode.innerHTML,/data-trace-open="p1"/);
   assert.doesNotMatch(cardNode.innerHTML,/data-trace-open="u1"/);
+  // Trace head omits robotic eviction text; split replies render naturally without 分段/N段 tags
+  h.run(`traceState.sourceTab='user_conversation';traceState.list=[{id:'sp1',source:'user_conversation',ok:true,send_parts:3,reply_preview:'行吧<split>困了就睡<split>我陪你',user_preview:'陪我睡觉'}];`);
+  const traceHtml=h.run('renderTraceListInner()');
+  assert.doesNotMatch(traceHtml,/超出自动淘汰最旧记录/);
+  assert.doesNotMatch(traceHtml,/trace-split-chip|>分段<|>3段</);
+  assert.match(traceHtml,/行吧 困了就睡 我陪你/);
   // Sidebar places history next to trace
   assert.match(source,/pages:\['security','connection','webui','trace','history','logs'\]/);
   assert.match(source,/const extraRoutes=\['chatroom','debug','store','history'\]/);

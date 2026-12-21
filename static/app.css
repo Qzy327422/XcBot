@@ -87,12 +87,12 @@
     .glass-gpu-layer{position:fixed;left:0;top:0;z-index:0;pointer-events:none;display:block;contain:strict;will-change:contents;transition:none !important}
     /* 抽屉开合期间不要隐藏画布：那样会让主内容所有卡片的折射和模糊瞬间消失，
        整个 WebUI 闪成一张纯壁纸。画布保持绘制，裁剪由 JS 按实时抽屉矩形处理。 */
-    html.gpu-liquid-glass.liquid-glass :is(.card,.sidebar,.topbar,.chat-side,.chat-main,.chat-composer,.field,.feature,.stat,.btn,.pill)::before{display:none !important}
+    html.gpu-liquid-glass.liquid-glass :is(.card,.sidebar,.topbar,.chat-side,.chat-main,.chat-composer,.archive-filters,.archive-list,.archive-thread,.field,.feature,.stat,.btn,.pill)::before{display:none !important}
     html.gpu-liquid-glass.liquid-glass .glass-lens-surface>.glass-lens-layer{display:none !important}
     html.ios-liquid-glass.liquid-glass .glass-lens-surface::before{display:none !important}
     /* 首绘前不叠加高饱和 CSS 折射，首绘完成后再由对应渲染层接管。 */
-    html.glass-render-pending.liquid-glass :is(.card,.sidebar,.topbar,.chat-side,.chat-main,.chat-composer,.field,.feature,.stat,.btn,.pill)::before{display:none !important}
-    html.glass-render-pending.liquid-glass[data-theme] :is(.card,.sidebar,.topbar,.chat-side,.chat-main,.chat-composer,.field,.feature,.stat,.btn:not(.primary),.pill){backdrop-filter:none !important;-webkit-backdrop-filter:none !important}
+    html.glass-render-pending.liquid-glass :is(.card,.sidebar,.topbar,.chat-side,.chat-main,.chat-composer,.archive-filters,.archive-list,.archive-thread,.field,.feature,.stat,.btn,.pill)::before{display:none !important}
+    html.glass-render-pending.liquid-glass[data-theme] :is(.card,.sidebar,.topbar,.chat-side,.chat-main,.chat-composer,.archive-filters,.archive-list,.archive-thread,.field,.feature,.stat,.btn:not(.primary),.pill){backdrop-filter:none !important;-webkit-backdrop-filter:none !important}
     html.liquid-glass .glass-lens-surface>.glass-lens-layer{
       display:block !important;position:absolute !important;z-index:-1 !important;
       pointer-events:none !important;opacity:.82 !important;
@@ -101,11 +101,11 @@
       max-width:none !important;margin:0 !important;padding:0 !important;
     }
     /* WebKit 在没有可用壁纸时保留普通玻璃。主按钮仍保留原配色和交互。 */
-    html.liquid-glass.webkit-liquid-glass.liquid-glass-fallback :is(.card,.sidebar,.topbar,.chat-side,.chat-main,.chat-composer,.field,.feature,.stat,.btn:not(.primary),.pill){
+    html.liquid-glass.webkit-liquid-glass.liquid-glass-fallback :is(.card,.sidebar,.topbar,.chat-side,.chat-main,.chat-composer,.archive-filters,.archive-list,.archive-thread,.field,.feature,.stat,.btn:not(.primary),.pill){
       -webkit-backdrop-filter:blur(10px) saturate(140%) !important;
       backdrop-filter:blur(10px) saturate(140%) !important;
     }
-    html.liquid-glass.webkit-liquid-glass.liquid-glass-fallback :is(.card,.sidebar,.topbar,.chat-side,.chat-main,.chat-composer,.field,.feature,.stat,.btn:not(.primary),.pill)::before{display:none !important}
+    html.liquid-glass.webkit-liquid-glass.liquid-glass-fallback :is(.card,.sidebar,.topbar,.chat-side,.chat-main,.chat-composer,.archive-filters,.archive-list,.archive-thread,.field,.feature,.stat,.btn:not(.primary),.pill)::before{display:none !important}
     html.liquid-glass .app{isolation:isolate;z-index:1}
     html.liquid-glass .app::before{
       content:"" !important;
@@ -138,7 +138,7 @@
        「保存设置」的 accent→accent2 渐变（本选择器具体度 (0,2,1)，
        比后面那条 .btn.primary (0,2,0) 高一级，且都带 !important），
        结果深色主题下主按钮变成灰底白字。主按钮的底色/文字由专门规则负责。 */
-    html.liquid-glass .card,html.liquid-glass .sidebar,html.liquid-glass .topbar,html.liquid-glass .chat-side,html.liquid-glass .chat-main,html.liquid-glass .chat-composer,html.liquid-glass .field,html.liquid-glass .feature,html.liquid-glass .stat,html.liquid-glass .btn:not(.primary),html.liquid-glass .pill,html.liquid-glass .msg.assistant .bubble{
+    html.liquid-glass .card,html.liquid-glass .sidebar,html.liquid-glass .topbar,html.liquid-glass .chat-side,html.liquid-glass .chat-main,html.liquid-glass .chat-composer,html.liquid-glass .archive-filters,html.liquid-glass .archive-list,html.liquid-glass .archive-thread,html.liquid-glass .field,html.liquid-glass .feature,html.liquid-glass .stat,html.liquid-glass .btn:not(.primary),html.liquid-glass .pill,html.liquid-glass .msg.assistant .bubble{
       position:relative !important;
       isolation:isolate !important;
       background:rgba(255,255,255,.02) !important;
@@ -151,7 +151,7 @@
     /* warp 层：backdrop-filter 先把背景采成一层，再由普通 filter:url() 做几何折射。
        Chromium 只在普通 filter 上稳定支持 SVG 引用，写进 backdrop-filter 会被静默丢弃。
        z-index:-1 让它沉到所有内容（含裸文本节点）下方，否则会糊住文字。 */
-    html.liquid-glass .card::before,html.liquid-glass .sidebar::before,html.liquid-glass .topbar::before,html.liquid-glass .chat-side::before,html.liquid-glass .chat-main::before,html.liquid-glass .chat-composer::before{
+    html.liquid-glass .card::before,html.liquid-glass .sidebar::before,html.liquid-glass .topbar::before,html.liquid-glass .chat-side::before,html.liquid-glass .chat-main::before,html.liquid-glass .chat-composer::before,html.liquid-glass .archive-filters::before,html.liquid-glass .archive-list::before,html.liquid-glass .archive-thread::before{
       display:block !important;
       content:"" !important;
       position:absolute !important;
@@ -190,7 +190,7 @@
       box-shadow:inset 0 1px 0 rgba(255,255,255,.20),inset 0 -1px 0 rgba(0,0,0,.08) !important;
       z-index:1 !important;
     }
-    html.liquid-glass .card::after,html.liquid-glass .topbar::after,html.liquid-glass .chat-side::after,html.liquid-glass .chat-main::after,html.liquid-glass .chat-composer::after,html.liquid-glass .field::after,html.liquid-glass .feature::after,html.liquid-glass .stat::after{
+    html.liquid-glass .card::after,html.liquid-glass .topbar::after,html.liquid-glass .chat-side::after,html.liquid-glass .chat-main::after,html.liquid-glass .chat-composer::after,html.liquid-glass .archive-filters::after,html.liquid-glass .archive-list::after,html.liquid-glass .archive-thread::after,html.liquid-glass .field::after,html.liquid-glass .feature::after,html.liquid-glass .stat::after{
       display:block !important;
       content:"" !important;
       position:absolute !important;
@@ -353,6 +353,9 @@
     html[data-theme="light"].liquid-glass .chat-side,
     html[data-theme="light"].liquid-glass .chat-main,
     html[data-theme="light"].liquid-glass .chat-composer,
+    html[data-theme="light"].liquid-glass .archive-filters,
+    html[data-theme="light"].liquid-glass .archive-list,
+    html[data-theme="light"].liquid-glass .archive-thread,
     html[data-theme="light"].liquid-glass .field,
     html[data-theme="light"].liquid-glass .feature,
     html[data-theme="light"].liquid-glass .stat,
@@ -364,7 +367,7 @@
       backdrop-filter:none !important;
       -webkit-backdrop-filter:none !important;
     }
-    html[data-theme="light"].liquid-glass .card::after,html[data-theme="light"].liquid-glass .sidebar::after,html[data-theme="light"].liquid-glass .topbar::after,html[data-theme="light"].liquid-glass .field::after,html[data-theme="light"].liquid-glass .feature::after,html[data-theme="light"].liquid-glass .stat::after{
+    html[data-theme="light"].liquid-glass .card::after,html[data-theme="light"].liquid-glass .sidebar::after,html[data-theme="light"].liquid-glass .topbar::after,html[data-theme="light"].liquid-glass .archive-filters::after,html[data-theme="light"].liquid-glass .archive-list::after,html[data-theme="light"].liquid-glass .archive-thread::after,html[data-theme="light"].liquid-glass .field::after,html[data-theme="light"].liquid-glass .feature::after,html[data-theme="light"].liquid-glass .stat::after{
       border-color:rgba(255,255,255,.42) !important;
       box-shadow:inset 0 1px 0 rgba(255,255,255,.52),inset 0 -1px 0 rgba(71,85,105,.06) !important;
     }
@@ -549,23 +552,23 @@
     .page-anim > .card:nth-child(n+5) { animation-delay: 0.22s; }
 
     /* fallback：warp 层放弃 SVG 折射，退回普通模糊 */
-    html.liquid-glass-fallback .card::before,html.liquid-glass-fallback .sidebar::before,html.liquid-glass-fallback .topbar::before,html.liquid-glass-fallback .chat-side::before,html.liquid-glass-fallback .chat-main::before,html.liquid-glass-fallback .chat-composer::before,html.liquid-glass-fallback .field::before,html.liquid-glass-fallback .feature::before,html.liquid-glass-fallback .stat::before,html.liquid-glass-fallback .btn::before,html.liquid-glass-fallback .pill::before{
+    html.liquid-glass-fallback .card::before,html.liquid-glass-fallback .sidebar::before,html.liquid-glass-fallback .topbar::before,html.liquid-glass-fallback .chat-side::before,html.liquid-glass-fallback .chat-main::before,html.liquid-glass-fallback .chat-composer::before,html.liquid-glass-fallback .archive-filters::before,html.liquid-glass-fallback .archive-list::before,html.liquid-glass-fallback .archive-thread::before,html.liquid-glass-fallback .field::before,html.liquid-glass-fallback .feature::before,html.liquid-glass-fallback .stat::before,html.liquid-glass-fallback .btn::before,html.liquid-glass-fallback .pill::before{
       filter:none !important;
       backdrop-filter:blur(10px) saturate(130%) !important;
       -webkit-backdrop-filter:blur(10px) saturate(130%) !important;
     }
     /* 无壁纸 GPU 不可用：只有大表面轻量 blur，不重回逐元素 warp/小控件采样。 */
-    html.theme-glass-fallback.liquid-glass[data-theme] :is(.card,.sidebar,.topbar,.chat-side,.chat-main,.chat-composer,.field,.feature,.stat,.btn,.pill)::before{display:none !important}
-    html.theme-glass-fallback.liquid-glass[data-theme] :is(.card,.sidebar,.chat-side,.chat-main,.chat-composer){backdrop-filter:blur(8px) saturate(125%) !important;-webkit-backdrop-filter:blur(8px) saturate(125%) !important}
+    html.theme-glass-fallback.liquid-glass[data-theme] :is(.card,.sidebar,.topbar,.chat-side,.chat-main,.chat-composer,.archive-filters,.archive-list,.archive-thread,.field,.feature,.stat,.btn,.pill)::before{display:none !important}
+    html.theme-glass-fallback.liquid-glass[data-theme] :is(.card,.sidebar,.chat-side,.chat-main,.chat-composer,.archive-filters,.archive-list,.archive-thread){backdrop-filter:blur(8px) saturate(125%) !important;-webkit-backdrop-filter:blur(8px) saturate(125%) !important}
     html.theme-glass-fallback.liquid-glass .topbar{backdrop-filter:none !important;-webkit-backdrop-filter:none !important}
     html.theme-glass-fallback.liquid-glass[data-theme] :is(.field,.feature,.stat,.btn,.pill){backdrop-filter:none !important;-webkit-backdrop-filter:none !important}
     @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-      html.liquid-glass .card::before,html.liquid-glass .sidebar::before,html.liquid-glass .topbar::before,html.liquid-glass .chat-side::before,html.liquid-glass .chat-main::before,html.liquid-glass .chat-composer::before,html.liquid-glass .field::before,html.liquid-glass .feature::before,html.liquid-glass .stat::before,html.liquid-glass .btn::before,html.liquid-glass .pill::before{
+      html.liquid-glass .card::before,html.liquid-glass .sidebar::before,html.liquid-glass .topbar::before,html.liquid-glass .chat-side::before,html.liquid-glass .chat-main::before,html.liquid-glass .chat-composer::before,html.liquid-glass .archive-filters::before,html.liquid-glass .archive-list::before,html.liquid-glass .archive-thread::before,html.liquid-glass .field::before,html.liquid-glass .feature::before,html.liquid-glass .stat::before,html.liquid-glass .btn::before,html.liquid-glass .pill::before{
         display:none !important;
       }
-      html.liquid-glass .card,html.liquid-glass .sidebar,html.liquid-glass .topbar,html.liquid-glass .chat-side,html.liquid-glass .chat-main,html.liquid-glass .chat-composer{background:rgba(255,255,255,.08) !important}
+      html.liquid-glass .card,html.liquid-glass .sidebar,html.liquid-glass .topbar,html.liquid-glass .chat-side,html.liquid-glass .chat-main,html.liquid-glass .chat-composer,html.liquid-glass .archive-filters,html.liquid-glass .archive-list,html.liquid-glass .archive-thread{background:rgba(255,255,255,.08) !important}
       html.liquid-glass .btn:not(.primary),html.liquid-glass .pill{background:rgba(255,255,255,.12) !important}
-      html[data-theme="light"].liquid-glass .card,html[data-theme="light"].liquid-glass .sidebar,html[data-theme="light"].liquid-glass .topbar,html[data-theme="light"].liquid-glass .chat-side,html[data-theme="light"].liquid-glass .chat-main,html[data-theme="light"].liquid-glass .chat-composer{background:rgba(255,255,255,.12) !important}
+      html[data-theme="light"].liquid-glass .card,html[data-theme="light"].liquid-glass .sidebar,html[data-theme="light"].liquid-glass .topbar,html[data-theme="light"].liquid-glass .chat-side,html[data-theme="light"].liquid-glass .chat-main,html[data-theme="light"].liquid-glass .chat-composer,html[data-theme="light"].liquid-glass .archive-filters,html[data-theme="light"].liquid-glass .archive-list,html[data-theme="light"].liquid-glass .archive-thread{background:rgba(255,255,255,.12) !important}
       html[data-theme="light"].liquid-glass .btn:not(.primary),html[data-theme="light"].liquid-glass .pill{background:rgba(255,255,255,.16) !important}
     }
     @media (prefers-reduced-motion: reduce) {
@@ -1833,12 +1836,6 @@ html[data-webui-version="modern"] .trace-req-attempts .btn {
 html[data-theme="light"]:not(.liquid-glass):not([data-webui-version="modern"]) .archive-filters,
 html[data-theme="light"]:not(.liquid-glass):not([data-webui-version="modern"]) .archive-list,
 html[data-theme="light"]:not(.liquid-glass):not([data-webui-version="modern"]) .archive-thread{background:rgba(255,255,255,.38);border-color:rgba(255,255,255,.55);box-shadow:0 4px 24px rgba(0,0,0,.06)}
-html.liquid-glass .archive-filters,
-html.liquid-glass .archive-list,
-html.liquid-glass .archive-thread{background:rgba(255,255,255,.03);border-color:rgba(255,255,255,.16);backdrop-filter:blur(10px) saturate(135%);-webkit-backdrop-filter:blur(10px) saturate(135%);box-shadow:0 12px 32px rgba(0,0,0,.12),inset 0 1px 0 rgba(255,255,255,.14)}
-html[data-theme="light"].liquid-glass .archive-filters,
-html[data-theme="light"].liquid-glass .archive-list,
-html[data-theme="light"].liquid-glass .archive-thread{border-color:rgba(71,85,105,.16);box-shadow:0 12px 32px rgba(71,85,105,.08),inset 0 1px 0 rgba(255,255,255,.42)}
 html[data-webui-version="modern"] .archive-filters,
 html[data-webui-version="modern"] .archive-list,
 html[data-webui-version="modern"] .archive-thread{background:var(--m-surface-1);border-color:var(--line);border-radius:14px;box-shadow:var(--m-card-shadow);backdrop-filter:none;-webkit-backdrop-filter:none}
@@ -1850,6 +1847,9 @@ html[data-webui-version="modern"].has-bg .archive-thread{background:color-mix(in
 .archive-list-head span,.archive-thread-head>div span{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
 .archive-sessions{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:5px;padding:8px}
 .archive-session{display:grid;gap:5px;width:100%;padding:10px 12px;text-align:left;border:1px solid transparent;border-radius:14px;background:transparent;color:var(--text);cursor:pointer;transition:background-color .15s ease,border-color .15s ease}
+@keyframes archive-sess-pulse{0%{background:rgba(var(--accent-rgb),.24);border-color:rgba(var(--accent-rgb),.46)}100%{}}
+.archive-session.is-updated{animation:archive-sess-pulse .55s cubic-bezier(.16,1,.3,1)}
+@media(prefers-reduced-motion:reduce){.archive-session.is-updated{animation:none !important}}
 html[data-webui-version="modern"] .archive-session{border-radius:9px}
 .archive-session:hover{background:var(--glass3);border-color:var(--line2)}
 .archive-session.active{background:linear-gradient(135deg,rgba(var(--accent-rgb),.20),rgba(var(--accent2-rgb),.09));border-color:rgba(var(--accent-rgb),.34)}
@@ -1871,6 +1871,9 @@ html[data-webui-version="modern"] .archive-timeline{background:var(--m-surface-s
 .archive-day-divider{display:flex;align-items:center;justify-content:center;margin:4px 0}
 .archive-day-divider span{padding:3px 12px;border-radius:999px;font-size:11px;font-weight:600;color:var(--muted);background:var(--glass3);border:1px solid var(--line2);font-variant-numeric:tabular-nums}
 .archive-message{max-width:min(78%,680px);align-self:flex-start;display:flex;flex-direction:column;gap:4px}
+@keyframes archive-msg-in{from{opacity:0;transform:translateY(8px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}
+.archive-message.is-new{animation:archive-msg-in .24s cubic-bezier(.16,1,.3,1) both}
+@media(prefers-reduced-motion:reduce){.archive-message.is-new{animation:none !important}}
 .archive-message.is-outgoing{align-self:flex-end;align-items:flex-end}
 .archive-message-meta{display:flex;align-items:baseline;gap:8px;padding:0 3px;color:var(--muted2);font-size:11.5px}
 .archive-message.is-outgoing .archive-message-meta{flex-direction:row-reverse}
