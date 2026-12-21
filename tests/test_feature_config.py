@@ -794,6 +794,15 @@ class BatchFixesAndUpgradesTests(unittest.TestCase):
         self.assertEqual(acc["session_tokens_1d"]["群聊 100"]["tokens"], 450)
         self.assertEqual(acc["session_tokens_1d"]["群聊 100"]["calls"], 2)
 
+    def test_trace_summary_exposes_message_id_count_for_list_refresh(self):
+        from bot.trace_store import TraceStore
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            store = TraceStore(path=Path(tmp) / "trace.json", max_records=10)
+            row = store._summary({"id": "trace-1", "send": {"parts": 2, "message_ids": ["m1", "m2"]}})
+            self.assertEqual(row["send_parts"], 2)
+            self.assertEqual(row["message_id_count"], 2)
+            store.stop_flush_thread()
+
     def test_trace_store_sanitizes_request_payload_base64_and_preserves_multi_attempt_snapshots(self):
         import gc
         from bot.trace_store import TraceStore

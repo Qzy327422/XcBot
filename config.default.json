@@ -30,7 +30,7 @@
   "_comment_protocol": "协议类型，固定 OneBot。Hyper 框架启动时硬索引此字段，改成其他值会启动失败。",
   "Others": {
     "project_name": "XcBot",
-    "version_name": "v4.2.2",
+    "version_name": "v4.3",
     "slogan": "✨ 忻城 ✨",
     "robot_name_triggers": [
       "忻城"
@@ -117,7 +117,11 @@
     "Auto_approval": [],
     "_comment_Auto_approval": "自动审批关键词列表，入群答案包含这些关键词时自动通过。",
     "reminder": "/",
-    "_comment_reminder": "命令前缀，例如 /帮助、/关于。",
+    "_comment_reminder": "主命令前缀（兼容旧配置与旧插件，与 command_prefixes 首项同步），例如 /帮助、/关于。",
+    "command_prefixes": [
+      "/"
+    ],
+    "_comment_command_prefixes": "支持多个独立命令前缀（如 [\"/\", \"!\", \"#\"]），最长匹配、仅剥离一次；设为空数组 [] 表示禁用前缀命令。",
     "api_default_index": 1,
     "api_default_model": "",
     "api_multimodal_model": "",

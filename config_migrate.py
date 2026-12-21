@@ -391,6 +391,41 @@ def default_template_path_for(config_path: Path) -> Path:
     return Path(__file__).resolve().parent / DEFAULT_TEMPLATE_NAME
 
 
+def migrate_command_prefixes(merged: dict, original: dict | None = None) -> bool:
+    """将旧版单值 Others.reminder 迁移到 Others.command_prefixes，同时保留显式空列表。"""
+    if not isinstance(merged, dict):
+        return False
+    others = merged.get("Others")
+    if not isinstance(others, dict):
+        return False
+    from bot.command_prefix import (
+        normalize_command_prefixes,
+        primary_command_prefix,
+        resolve_command_prefixes,
+    )
+
+    orig_others = original.get("Others") if isinstance(original, dict) else None
+    orig_has_prefixes = isinstance(orig_others, dict) and "command_prefixes" in orig_others and orig_others["command_prefixes"] is not None
+    orig_has_reminder = isinstance(orig_others, dict) and "reminder" in orig_others and orig_others["reminder"] is not None
+
+    if orig_has_prefixes:
+        target_prefixes = normalize_command_prefixes(orig_others["command_prefixes"])
+    elif orig_has_reminder:
+        target_prefixes = normalize_command_prefixes(orig_others["reminder"])
+    else:
+        target_prefixes = resolve_command_prefixes(others, default="/")
+
+    target_reminder = primary_command_prefix(target_prefixes)
+    changed = False
+    if others.get("command_prefixes") != target_prefixes:
+        others["command_prefixes"] = target_prefixes
+        changed = True
+    if others.get("reminder") != target_reminder:
+        others["reminder"] = target_reminder
+        changed = True
+    return changed
+
+
 def ensure_config_up_to_date(config_path: str = "config.json", template_path: str | None = None,
                              backup_dir: str | None = None) -> bool:
     """启动时自动补齐旧 config.json 缺失字段，并写回最新配置版本号。
@@ -439,6 +474,7 @@ def ensure_config_up_to_date(config_path: str = "config.json", template_path: st
         quote_migrated = True
     else:
         merged = deep_merge(template, current)
+    prefix_migrated = migrate_command_prefixes(merged, current)
     provider_migrated = migrate_v14_llm_config(merged)
     personality_migrated = sync_personality_prompt_to_presets(merged)
     welcome_migrated = upgrade_group_join_welcome(merged, template)
@@ -471,6 +507,7 @@ def ensure_config_up_to_date(config_path: str = "config.json", template_path: st
     if (
         not version_upgraded
         and not missing_keys
+        and not prefix_migrated
         and not provider_migrated
         and not personality_migrated
         and not welcome_migrated
@@ -517,6 +554,7 @@ def migrate(old_path: str, new_path: str, backup_dir: str, *, remove_old: bool =
     old_config = load_json(old_file)
     new_template = load_json(new_file)
     merged = deep_merge(new_template, old_config)
+    migrate_command_prefixes(merged, old_config)
     migrate_v14_llm_config(merged)
     sync_personality_prompt_to_presets(merged)
     old_version = get_config_version(old_config)

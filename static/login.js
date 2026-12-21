@@ -15,7 +15,8 @@ function applyCachedLook(){
     const look=JSON.parse(localStorage.getItem('xcbotLoginLook')||'null');
     if(!look)return;
     const root=document.documentElement;
-    if(look.uiVersion==='classic'||look.uiVersion==='modern')root.dataset.webuiVersion=String(look.uiVersion);
+    // 服务端已明确渲染界面版本时，以服务端为准，不被旧浏览器缓存覆盖回旧版。
+    if(root.dataset.webuiVersionSource!=='server'&&(look.uiVersion==='classic'||look.uiVersion==='modern'))root.dataset.webuiVersion=String(look.uiVersion);
     if(look.preset)root.dataset.webuiPreset=String(look.preset);
     const blur=Math.max(0,Math.min(40,Number(look.blur||0)));
     root.style.setProperty('--user-bg-blur',blur+'px');

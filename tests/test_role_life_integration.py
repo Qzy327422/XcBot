@@ -879,6 +879,9 @@ class OrdinaryReplyLedgerTests(unittest.IsolatedAsyncioTestCase):
             and ret.get("retcode") == 0)
         self.env["_extract_send_message_id"] = (
             lambda ret: (ret.get("data") or {}).get("message_id"))
+        async def _text_only_group_reply(actions, group_id, text):
+            return [self.env["Segments"].Text(text)]
+        self.env["build_group_reply_segments"] = _text_only_group_reply
         self.env["build_final_send_parts"] = lambda text: str(text).split("<split>")
         self.env["find_llm_reply_failover_keyword"] = lambda text: ""
         self.env["log_console"] = lambda *args, **kwargs: None
@@ -889,7 +892,9 @@ class OrdinaryReplyLedgerTests(unittest.IsolatedAsyncioTestCase):
                                                      Reply=lambda x: ("reply", x))
         node = next(node for node in TREE.body if isinstance(node, ast.AsyncFunctionDef)
                     and node.name == "process_and_send")
-        exec(compile(ast.Module(body=[copy.deepcopy(node)], type_ignores=[]),
+        helper = next(node for node in TREE.body if isinstance(node, ast.AsyncFunctionDef)
+                      and node.name == "build_group_reply_segments")
+        exec(compile(ast.Module(body=[copy.deepcopy(helper), copy.deepcopy(node)], type_ignores=[]),
                      str(ROOT / "main.py"), "exec"), self.env)
         self.patch = mock.patch.object(self.proactive_reply, "notify_bot_message_sent",
                                        lambda *args, **kwargs: True)

@@ -88,6 +88,19 @@ def extract(names, env):
     return env
 
 
+async def _text_only_group_segments(actions, group_id, text):
+    return [Text(text)]
+
+
+def _record_chat_archive(_event, _self_id=None, **_kwargs):
+    return None
+
+
+def extract_with_send(names, env):
+    env.setdefault("build_group_reply_segments", _text_only_group_segments)
+    return extract(set(names) | {"build_group_reply_segments"}, env)
+
+
 def environment():
     switches = {}
     others = {"weak_blacklist_users": ["2"], "weak_blacklist_trigger_probability": 0.3}
@@ -113,9 +126,10 @@ def environment():
         "_current_bot_self_id": None, "_agent_startup_tasks_sync": Mock(),
         "normalize_probability_config": lambda value, default=0.3: float(value) / 100 if float(value) > 1 else float(value),
         "_short_text": lambda value, limit: str(value)[:limit],
+        "_archive_chat_event": _record_chat_archive,
     }
     extract({"is_user_blacklisted", "_hard_blacklisted_author", "_incoming_message_blocked", "_memory_author_visible",
-             "_receipt_succeeded", "_extract_send_message_id", "_message_facts", "_event_session",
+             "_archive_chat_event", "_ai_reply_allowed", "_receipt_succeeded", "_extract_send_message_id", "_message_facts", "_event_session", "canonicalize_command_prefix",
              "_record_incoming_event", "_resolve_incoming_quote", "_ai_reply_allowed", "_normal_ai_state",
              "_chat_response_session", "_ensure_chat_response_allowed", "_maintain_event_runtime",
              "_build_normal_message", "_consume_social_reply", "LoggedActions", "_agent_actions", "send_error_detail", "handler"}, env)
@@ -131,6 +145,88 @@ def state_for(event=None, *, sample=0.1, random_fn=random.random, source="normal
 
 
 class PolicyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_weak_blacklist_identity_rules_consistent_across_formats(self):
+        from bot.message_runtime import ReplyDecision, normalize_weak_blacklist_ids
+
+        for raw in (["123"], ["123,备注"], [" 123 ，中文备注 "], "123", "123,备注", 123):
+            self.assertEqual(normalize_weak_blacklist_ids(raw), {"123"}, raw)
+            dec = ReplyDecision("1", True, "9", actor_id="123", sample=0.8)
+            self.assertFalse(dec.check(True, raw, 0.5), raw)
+            dec_ok = ReplyDecision("1", True, "9", actor_id="123", sample=0.2)
+            self.assertTrue(dec_ok.check(True, raw, 0.5), raw)
+
+        self.assertEqual(normalize_weak_blacklist_ids([]), set())
+        self.assertEqual(normalize_weak_blacklist_ids(""), set())
+        # Switch disabled or empty list allows author without consulting probability
+        dec_off = ReplyDecision("1", True, "9", actor_id="123", sample=0.99)
+        self.assertTrue(dec_off.check(False, ["123,备注"], 0.0))
+        self.assertTrue(dec_off.check(True, [], 0.0))
+
+    async def test_chat_archive_obeys_hard_blacklist_and_weak_probability(self):
+        from bot.message_runtime import CURRENT_REQUEST, bind_request
+        env, switches, others, _ = environment()
+        # 入口硬黑名单调用本地禁写：被拦消息不应调用归档函数。
+        incoming = GroupMessageEvent()
+        incoming.user_id = 2
+        incoming.group_id = 3
+        incoming.message_id = 222
+        env["_hard_blacklisted_author"] = lambda author, own=None: str(author) == "2"
+        archive = Mock()
+        env["_archive_chat_event"] = archive
+        self.assertTrue(env["_incoming_message_blocked"](incoming, "1"))
+        archive.assert_not_called()
+        env["_hard_blacklisted_author"] = lambda author, own=None: False
+        env["get_all_blacklist"] = lambda: set()
+        env["_hard_blacklisted_author"] = lambda author, own=None: False
+        env["get_runtime_others"] = lambda: {"weak_blacklist_users": ["2"],
+                                               "weak_blacklist_trigger_probability": 0.5}
+        env["is_feature_enabled"] = lambda name, default=True: True
+        env["_archive_chat_event"] = lambda event, self_id=None, **kwargs: archive(event, self_id, **kwargs)
+        denied = state_for(incoming, sample=0.8)
+        self.assertFalse(env["_ai_reply_allowed"](denied))
+        archive.assert_not_called()
+        allowed = state_for(incoming, sample=0.2)
+        self.assertTrue(env["_ai_reply_allowed"](allowed))
+        archive.assert_called_once_with(incoming, allowed.self_id, weak_allowed=True)
+        env["_ai_reply_allowed"](allowed)
+        archive.assert_called_once()
+
+    async def test_handler_skips_hard_blacklist_and_defers_weaklisted_group_archive(self):
+        from bot import proactive_reply
+        env, _, _, blacklist = environment()
+        extract({"_handler_inner"}, env)
+        env.update(_handler_inner=AsyncMock(), _resolve_incoming_quote=AsyncMock(),
+                   execute_plugins=AsyncMock(), handle_private_message=AsyncMock())
+        event = GroupMessageEvent()
+        event.user_id, event.group_id, event.message_id = 2, 3, 333
+        raw_actions = types.SimpleNamespace()
+        hard_archive = Mock()
+        env["_archive_chat_event"] = hard_archive
+        blacklist.add("2")
+        with patch.object(proactive_reply, "notify_user_message_received"), patch.object(proactive_reply, "complete_normal_reply"):
+            await env["handler"](event, raw_actions)
+        hard_archive.assert_not_called()
+
+        blacklist.clear()
+        # 弱名单 probability=0：handler 不写，AI 判断拒绝也不写。
+        env["get_runtime_others"] = lambda: {"weak_blacklist_users": ["2"], "weak_blacklist_trigger_probability": 0}
+        env["_archive_chat_event"] = hard_archive
+        with patch.object(proactive_reply, "notify_user_message_received"), patch.object(proactive_reply, "complete_normal_reply"):
+            await env["handler"](event, raw_actions)
+        self.assertEqual(hard_archive.call_count, 0)
+        denied = event._normal_request_state
+        self.assertFalse(env["_ai_reply_allowed"](denied))
+        hard_archive.assert_not_called()
+
+        # 复用 decision 的缓存样本，允许后由 _ai_reply_allowed 传显式已判定标记归档。
+        env["get_runtime_others"] = lambda: {"weak_blacklist_users": ["2"], "weak_blacklist_trigger_probability": 0.5}
+        allowed = state_for(event, sample=0.2)
+        hard_archive.reset_mock()
+        self.assertTrue(env["_ai_reply_allowed"](allowed))
+        hard_archive.assert_called_once_with(event, allowed.self_id, weak_allowed=True)
+        self.assertTrue(env["_ai_reply_allowed"](allowed))
+        hard_archive.assert_called_once()
+
     async def test_response_gate_real_handler_blocks_all_routes_before_quote(self):
         from bot import proactive_reply
         for factory, kind in ((GroupMessageEvent, "group"), (PrivateMessageEvent, "private"),
@@ -246,7 +342,8 @@ class PolicyTests(unittest.IsolatedAsyncioTestCase):
         for text in ("/你好", "你好"):
             env, switches, _, _ = environment()
             switches.update(ai_chat=False, weak_blacklist=False)
-            extract({"handle_private_message", "prefixed_command_text", "match_command", "match_command_prefix"}, env)
+            extract({"handle_private_message", "prefixed_command_text", "match_command", "match_command_prefix", "canonicalize_command_prefix", "match_command_prefix_text"}, env)
+            env["command_prefixes"] = ["/"]
             context = types.SimpleNamespace(get_message_count=lambda: 0, _enforce_message_limit=lambda: None,
                 agen_content=AsyncMock(return_value=("reply", 0, 0, 0)))
             env.update(ROOT_User=[], reminder="/", filter_sensitive_content=lambda value: value,
@@ -274,7 +371,7 @@ class PolicyTests(unittest.IsolatedAsyncioTestCase):
                 switches["private_chat"] = False
                 return "late reply", 0, 0, 0
             context.agen_content.side_effect = generate
-            extract({"process_and_send"}, env)
+            extract_with_send({"process_and_send"}, env)
             env.update(build_final_send_parts=lambda value: [value],
                 find_llm_reply_failover_keyword=lambda value: "", is_split_reply_quote_enabled=lambda value: False)
             with bind_request(state_for(event, actions=actions)):
@@ -308,7 +405,7 @@ class PolicyTests(unittest.IsolatedAsyncioTestCase):
         for factory, kind in ((GroupMessageEvent, "group"), (PrivateMessageEvent, "private")):
             env, switches, _, _ = environment()
             switches["weak_blacklist"] = False
-            extract({"process_and_send"}, env)
+            extract_with_send({"process_and_send"}, env)
             raw = types.SimpleNamespace(send=AsyncMock(return_value={"status": "ok", "retcode": 0}))
             actions = env["LoggedActions"](raw, 1)
             event = factory()
@@ -667,7 +764,7 @@ class PolicyTests(unittest.IsolatedAsyncioTestCase):
         from bot.social_tools import SocialContext
         from bot import proactive_reply
         env, _, _, _ = environment()
-        extract({"process_and_send"}, env)
+        extract_with_send({"process_and_send"}, env)
         receipt = {"status": "ok", "retcode": 0, "data": {"message_id": 90}}
         actions = types.SimpleNamespace(send=AsyncMock(return_value=receipt))
         event = GroupMessageEvent()
@@ -690,7 +787,7 @@ class PolicyTests(unittest.IsolatedAsyncioTestCase):
     async def test_reply_quote_switch_controls_single_and_split_automatic_quotes(self):
         from bot import proactive_reply
         env, _, _, _ = environment()
-        extract({"process_and_send"}, env)
+        extract_with_send({"process_and_send"}, env)
         event = GroupMessageEvent()
         for enabled in (False, True):
             for content in ("单段", "第一段<split>第二段"):
@@ -716,7 +813,7 @@ class PolicyTests(unittest.IsolatedAsyncioTestCase):
     async def test_split_reply_does_not_override_caller_random_quote_policy(self):
         from bot import proactive_reply
         env, _, _, _ = environment()
-        extract({"process_and_send"}, env)
+        extract_with_send({"process_and_send"}, env)
         event = GroupMessageEvent()
         actions = types.SimpleNamespace(send=AsyncMock(return_value={
             "status": "ok", "retcode": 0, "data": {"message_id": 90}}))
@@ -765,7 +862,7 @@ class PolicyTests(unittest.IsolatedAsyncioTestCase):
     async def test_split_send_rechecks_live_weak_switch_and_never_sends_second_part(self):
         from bot import proactive_reply
         env, _, others, _ = environment()
-        extract({"process_and_send"}, env)
+        extract_with_send({"process_and_send"}, env)
         actions = types.SimpleNamespace(send=AsyncMock(return_value={"status": "ok", "retcode": 0}))
         event = GroupMessageEvent()
         state = state_for(event, actions=actions)
@@ -790,7 +887,7 @@ class PolicyTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
                 env, switches, _, _ = environment()
                 switches["weak_blacklist"] = False
-                extract({"process_and_send", "attach_trace_send"}, env)
+                extract_with_send({"process_and_send", "attach_trace_send"}, env)
                 event = GroupMessageEvent() if case == "group" else PrivateMessageEvent()
                 logs, sends = [], []
                 async def planner(cid, cfg):
@@ -1009,13 +1106,65 @@ class GroupContextBlacklistTests(unittest.TestCase):
 
 class CommandPrefixTests(unittest.IsolatedAsyncioTestCase):
     def prefix_env(self):
-        env = {"reminder": "/", "plugins": [], "plugins_help": ""}
-        extract({"prefixed_command_text", "match_command", "handle_agent_stop_command",
+        env = {"reminder": "/", "command_prefixes": ["/"], "plugins": [], "plugins_help": ""}
+        extract({"normalize_command_prefixes", "prefixed_command_text", "match_command", "match_command_prefix_text", "handle_agent_stop_command",
                  "render_plugin_help", "build_plugins_help_section", "_agent_plugin_entries"}, env)
         return env
 
+    def test_at_all_is_safe_and_at_bot_url_text_is_preserved(self):
+        class At:
+            def __init__(self, qq): self.qq = qq
+        class Text:
+            def __init__(self, text): self.text = text
+        env = {"Segments": types.SimpleNamespace(At=At, Text=Text, Image=type("Image", (), {})), "reminder": "/",
+               "re": re, "at_command_text": "", "has_command_at_bot": False,
+               "at_order": None, "user_message": "", "text_content": "",
+               "is_wangkai_trigger": False, "is_at_trigger": True, "event": None}
+        extract({"is_at_target_bot", "prefixed_command_text", "match_command_prefix_text"}, env)
+        at_loop = next(node for node in ast.walk(TREE) if isinstance(node, ast.For)
+                       and isinstance(node.target, ast.Name) and node.target.id == "segment"
+                       and ast.unparse(node.iter) == "event.message"
+                       and "has_command_at_bot = True" in ast.unparse(node))
+        env["event"] = types.SimpleNamespace(self_id="999", message=[At("all")])
+        exec(compile(ast.Module(body=[at_loop], type_ignores=[]), "safe-at-all", "exec"), env)
+        self.assertFalse(env["has_command_at_bot"])
+
+        env.update(at_command_text="", has_command_at_bot=False, at_order=None)
+        env["event"] = types.SimpleNamespace(self_id="999", message=[At("999"), Text("看看 https://example.com/a/b")])
+        exec(compile(ast.Module(body=[at_loop], type_ignores=[]), "at-bot-scan", "exec"), env)
+        normalize = next(node for node in ast.walk(TREE) if isinstance(node, ast.If)
+                         and ast.unparse(node.test) == "has_command_at_bot and at_command_text.strip()"
+                         and any(isinstance(item, ast.Assign) and any(
+                             isinstance(target, ast.Name) and target.id == "user_message" for target in item.targets
+                         ) for item in node.body))
+        exec(compile(ast.Module(body=[normalize], type_ignores=[]), "at-bot-normalize", "exec"), env)
+        extract_loop = next(node for node in ast.walk(TREE) if isinstance(node, ast.For)
+                            and isinstance(node.target, ast.Name) and node.target.id == "i"
+                            and ast.unparse(node.iter) == "event.message"
+                            and "text_content +=" in ast.unparse(node))
+        exec(compile(ast.Module(body=[extract_loop], type_ignores=[]), "at-bot-text", "exec"), env)
+        self.assertIn("https://example.com/a/b", env["text_content"])
+        self.assertTrue(env["user_message"].startswith("/"))
+
+    def test_empty_prefix_is_not_a_group_trigger(self):
+        env = self.prefix_env()
+        # Use REAL prefixed_command_text / match_command_prefix_text without mocking!
+        env.update(reminder="", command_prefixes=[], user_message="/help", order="", should_trigger=False)
+        nodes = [n for n in ast.walk(TREE) if isinstance(n, ast.Assign)
+                 and any(isinstance(target, ast.Name) and target.id == "prefixed_order" for target in n.targets)
+                 and ast.unparse(n.value) == "prefixed_command_text(user_message)"]
+        self.assertTrue(nodes)
+        node = nodes[0]
+        exec(compile(ast.Module(body=[node], type_ignores=[]), "empty-prefix", "exec"), env)
+        self.assertIsNone(env["prefixed_order"])
+        trigger = next(n for n in ast.walk(TREE) if isinstance(n, ast.If)
+                       and ast.unparse(n.test) == "prefixed_order is not None")
+        exec(compile(ast.Module(body=[trigger], type_ignores=[]), "empty-prefix-trigger", "exec"), env)
+        self.assertFalse(env["should_trigger"])
+
     async def test_stop_uses_live_complete_prefix_in_both_sessions(self):
         env = self.prefix_env()
+        env["command_prefixes"] = ["/"]
         request_stop = Mock(return_value=True)
         env.update(AGENT_ABORTS=types.SimpleNamespace(request_stop=request_stop),
                    Manager=types.SimpleNamespace(Message=lambda text: text),
@@ -1024,6 +1173,7 @@ class CommandPrefixTests(unittest.IsolatedAsyncioTestCase):
         event = types.SimpleNamespace(user_id=2, group_id=3)
         for prefix in ("/", "#", "!!", ".*", "[+]"):
             env["reminder"] = prefix
+            env["command_prefixes"] = [prefix]
             for is_group in (False, True):
                 for name in ("停止", "stop"):
                     self.assertTrue(await env["handle_agent_stop_command"](event, actions, f" {prefix}{name} ", is_group))
@@ -1035,26 +1185,34 @@ class CommandPrefixTests(unittest.IsolatedAsyncioTestCase):
 
     def test_reset_actual_early_conditions_and_at_preserve_prefix_characters(self):
         env = self.prefix_env()
+        env["command_prefixes"] = [env["reminder"]]
         reset_checks = [n for n in ast.walk(TREE) if isinstance(n, ast.If)
                         and "handle_reset_command" in " ".join(ast.unparse(x) for x in n.body)
                         and "prefixed_command_text" in ast.unparse(n.test)]
         self.assertEqual(len(reset_checks), 2)
         for prefix in ("/", "#", "!!", ".*", "[+]"):
             env["reminder"] = prefix
+            env["command_prefixes"] = [prefix]
             for check in reset_checks:
                 code = compile(ast.Expression(body=check.test), "reset-condition", "eval")
                 for text, expected in ((prefix + "reset", True), ("重置", True), (prefix + "resetting", False), (prefix + prefix + "reset", False), ("reset", False)):
                     self.assertEqual(eval(code, env, {"user_message": text}), expected, (prefix, text))
+                if prefix == "!!":
+                    self.assertEqual(eval(code, env, {"user_message": "!reset"}), False)
                 if prefix != "/":
                     self.assertFalse(eval(code, env, {"user_message": "/reset"}))
             self.assertIsNone(env["prefixed_command_text"](prefix[:-1] + "stop"))
             self.assertEqual(env["prefixed_command_text"](prefix + "天气 https://a/b !!x"), "天气 https://a/b !!x")
         normalize = next(n for n in ast.walk(TREE) if isinstance(n, ast.If)
-                         and ast.unparse(n.test) == "has_command_at_bot and at_command_text.strip()")
+                         and ast.unparse(n.test) == "has_command_at_bot and at_command_text.strip()"
+                         and any(isinstance(item, ast.Assign) and "user_message" in ast.unparse(item.targets)
+                                 for item in n.body))
         code = compile(ast.Module(body=normalize.body, type_ignores=[]), "at-normalize", "exec")
         env["reminder"] = "!!"
+        env["command_prefixes"] = ["!!"]
         for text, expected in (("!!reset", "!!reset"), ("reset", "!!reset"), ("!reset", "!!!reset"), ("!!!!reset", "!!!!reset")):
             env["at_command_text"] = text
+            env["user_message"] = "original"
             exec(code, env)
             self.assertEqual(env["user_message"], expected)
 

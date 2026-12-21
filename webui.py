@@ -493,8 +493,14 @@ def _chatroom_others() -> Dict[str, Any]:
     return others if isinstance(others, dict) else {}
 
 
+def _chatroom_command_prefixes() -> list[str]:
+    from bot.command_prefix import resolve_command_prefixes
+    return resolve_command_prefixes(_chatroom_others(), default="/")
+
+
 def _chatroom_reminder() -> str:
-    return str(_chatroom_others().get("reminder", "/") or "/")
+    from bot.command_prefix import primary_command_prefix
+    return primary_command_prefix(_chatroom_command_prefixes())
 
 
 def _chatroom_personas() -> list[Dict[str, Any]]:
@@ -1009,13 +1015,10 @@ def _chatroom_new_session(model: str, title: str = "", persona: str = "") -> Dic
 
 
 def _chatroom_handle_command(text: str) -> Optional[str]:
-    """命令拦截：以 reminder 开头的内容一律视为 QQ 专属命令，返回提示文案；否则 None 走 LLM。"""
-    reminder = _chatroom_reminder()
-    stripped = (text or "").strip()
-    if reminder and stripped.startswith(reminder):
-        order = stripped[len(reminder):].strip()
-        if not order:
-            return None
+    """命令拦截：以任一已配置命令前缀开头的内容一律视为 QQ 专属命令，返回提示文案；否则 None 走 LLM。"""
+    from bot.command_prefix import strip_command_prefix
+    order = strip_command_prefix(text or "", _chatroom_command_prefixes())
+    if order:
         return CHATROOM_COMMAND_HINT
     return None
 
@@ -1103,6 +1106,10 @@ def _chatroom_complete(model: str, messages: list[Dict[str, Any]]) -> str:
             # 思考模型：思维链单独取出，不混进正文
             content, reasoning = split_reasoning_output(message_obj, str(content or ""))
             content = content.rstrip("\n")
+            if not re.sub(r'<\s*split\s*>', '', content, flags=re.IGNORECASE).strip():
+                last_error = RuntimeError("模型返回空内容")
+                _chatroom_log_api_failure(_chatroom_scene(model), display_model, key, last_error)
+                continue
             hit = next((_chatroom_reply_filter_hit(part) for part in _chatroom_split_reply(content)
                         if _chatroom_reply_filter_hit(part)), "")
             if hit:
@@ -1163,10 +1170,10 @@ def _chatroom_stream_complete(model: str, messages: list[Dict[str, Any]]):
                                     emitted = True
                                     reply_parts.append(tail_visible)
                                 buffered_chunks.append((tail_visible, tail_reasoning))
-                            if reply_parts:
+                            if reply_parts and re.sub(r'<\s*split\s*>', '', "".join(reply_parts), flags=re.IGNORECASE).strip():
                                 break
+                            emitted = False
                             last_error = RuntimeError("模型返回空内容")
-                            _chatroom_log_api_failure(_chatroom_scene(model), display_model, key, last_error)
                             break
                         try:
                             obj = json.loads(data)
@@ -1191,8 +1198,9 @@ def _chatroom_stream_complete(model: str, messages: list[Dict[str, Any]]):
                                     buffered_chunks.append((visible, reasoning))
                         except Exception:
                             continue
-                    if emitted:
-                        content = "".join(reply_parts)
+                    content = "".join(reply_parts)
+                    has_visible_content = bool(re.sub(r'<\s*split\s*>', '', content, flags=re.IGNORECASE).strip())
+                    if emitted and has_visible_content:
                         hit = next((_chatroom_reply_filter_hit(part) for part in _chatroom_split_reply(content)
                                     if _chatroom_reply_filter_hit(part)), "")
                         if hit:
@@ -1202,7 +1210,10 @@ def _chatroom_stream_complete(model: str, messages: list[Dict[str, Any]]):
                         _chatroom_log_api_success(_chatroom_scene(model), display_model, total_tokens, content)
                         yield from buffered_chunks
                         return
-                    last_error = RuntimeError("模型流式响应未返回文本")
+                    if not has_visible_content:
+                        last_error = RuntimeError("模型返回空内容")
+                    else:
+                        last_error = RuntimeError("模型流式响应未返回文本")
                     _chatroom_log_api_failure(_chatroom_scene(model), display_model, key, last_error)
             except urllib.error.HTTPError as e:
                 last_error = RuntimeError(_chatroom_http_error_message(e))
@@ -1479,12 +1490,13 @@ def _chatroom_split_reply(text: str) -> list[str]:
                 return [str(p) for p in parts if str(p or "").strip()]
         except Exception:
             pass
+    cleaned = re.sub(r'<\s*split\s*>', '', text, flags=re.IGNORECASE).strip()
+    split_cfg = _chatroom_others().get("llm_split", {})
+    enabled = normalize_bool_config(split_cfg.get("enabled", True), default=True) if isinstance(split_cfg, dict) else True
+    if not enabled:
+        return [cleaned] if cleaned else []
     parts = [p.strip() for p in re.split(r'<\s*split\s*>', text, flags=re.IGNORECASE)]
-    parts = [p for p in parts if p]
-    if parts:
-        return parts
-    stripped = text.strip()
-    return [stripped] if stripped else []
+    return [p for p in parts if p]
 
 
 def _chatroom_reply_filter_hit(text: str) -> str:
@@ -1535,8 +1547,9 @@ def _chatroom_append_assistant(obj: Dict[str, Any], reply: str,
         # 按分段设置把这条回复拆成多段气泡；仅首段携带整轮思考与工具步骤，
         # 避免 <split> 后每段上方都出现重复的「思考过程」标签。
         segments = _chatroom_split_reply(reply)
-        if not segments:
-            segments = [reply]
+        if not segments and str(reply or "").strip():
+            cleaned_reply = re.sub(r'<\s*split\s*>', '', str(reply), flags=re.IGNORECASE).strip()
+            segments = [cleaned_reply] if cleaned_reply else []
         # 回复过滤关键词：只在最终要展示给用户的文本上检查，命中即整条丢弃、不展示，
         # 换成一条 error 提示气泡（同样不进 LLM 上下文）。与 QQ 侧共用同一份关键词。
         _filter_kw = ""
@@ -3060,11 +3073,12 @@ def field(path: str, label: str, typ="text", desc="", default=None, options=None
 def build_ui_schema(cfg: Dict[str, Any]) -> list[Dict[str, Any]]:
     return [
         {"key": "welcome", "title": "欢迎", "icon": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>', "desc": "", "fields": []},
+        {"key": "history", "title": "聊天记录", "icon": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 9h8"/><path d="M8 13h5"/></svg>', "desc": "只读查看已归档的群聊与私聊记录", "fields": [], "read_only": True, "api": {"accounts": "/api/archive/accounts", "sessions": "/api/archive/sessions", "messages": "/api/archive/messages"}},
         {"key": "stats", "title": "数据统计", "icon": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" x2="18" y1="20" y2="10"/><line x1="12" x2="12" y1="20" y2="4"/><line x1="6" x2="6" y1="20" y2="14"/></svg>', "desc": "模型调用、缓存命中率、模型排名与最近 24 小时用量", "fields": []},
         {"key": "bot", "title": "机器人", "icon": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="10" x="3" y="11" rx="2"/><circle cx="12" cy="5" r="2"/><path d="M12 7v4"/><line x1="8" x2="8" y1="16" y2="16"/><line x1="16" x2="16" y1="16" y2="16"/></svg>', "desc": "机器人名称、触发词和命令前缀", "fields": [
             field("Others.bot_name", "中文名", "text"),
             field("Others.bot_name_en", "英文名", "text"),
-            field("Others.reminder", "命令前缀", "text", "例如 /帮助 中的 /"),
+            field("Others.command_prefixes", "命令前缀", "list", "一行一个独立前缀（如 /、!、#）；支持多前缀、最长匹配，留空表示禁用前缀命令；首项同时兼容旧插件 reminder"),
             field("Others.robot_name_triggers", "触发词", "list", "一行一个，群里提到会触发回复"),
         ]},
         {"key": "ai", "title": "AI 配置", "icon": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/><path d="M5 3v4"/><path d="M19 17v4"/><path d="M3 5h4"/><path d="M17 19h4"/></svg>', "desc": "配置上下文、回复过滤与分段回复", "fields": [
@@ -3189,7 +3203,7 @@ def build_ui_schema(cfg: Dict[str, Any]) -> list[Dict[str, Any]]:
             field("Others.github_repo", "GitHub 更新仓库", "text", "格式 owner/repo，例如 Qzy327422/XcBot；留空使用默认仓库", category="更新与网络"),
             field("Others.github_download_mirrors", "GitHub 备用更新镜像", "list", "一行一个镜像前缀。检查/下载更新时先直连 GitHub，失败后按顺序尝试这些地址", category="更新与网络"),
             field("Others.http_proxy", "HTTP 代理", "text", "格式 http://127.0.0.1:7890，影响 GitHub 更新检查 / 插件市场与 Agent 联网（搜索、抓网页）；模型调用请在「提供商」里为每个提供商单独填代理。留空不使用代理", category="更新与网络"),
-            field("WebUI.ui_version", "WebUI 界面版本", "select", "自由切换经典卡片风旧版（classic）与全新现代工作台版（modern），切换后实时预览，点「保存设置」持久化", "classic", ["classic", "modern"], category="界面外观"),
+            field("WebUI.ui_version", "WebUI 界面风格", "select", "自由切换经典卡片风（classic）与现代工作台（modern），切换后实时预览，点「保存设置」持久化", "classic", ["classic", "modern"], category="界面外观"),
             field("WebUI.theme_preset", "主题色", "select", "选择一套背景主题色", "aurora", ["aurora", "midnight", "sakura", "forest", "sunset", "ocean"], category="界面外观"),
             field("WebUI.background_image", "自定义背景图片", "background_image", "从本机选一张图，点「保存设置」时上传", category="界面外观"),
             field("WebUI.background_blur", "背景模糊度", "range", "0 到 40，数值越大越柔和", 10, category="界面外观", min=0, max=40, step=1),
@@ -3204,6 +3218,9 @@ def build_ui_schema(cfg: Dict[str, Any]) -> list[Dict[str, Any]]:
 
 
 def get_ui_value(bundle: Dict[str, Any], path: str, default=None):
+    if path == "Others.command_prefixes":
+        from bot.command_prefix import resolve_command_prefixes
+        return resolve_command_prefixes(bundle.get("config_json", {}).get("Others", {}), default="/")
     if path == "Others.auto_compress_after_messages":
         return compression_trigger_rounds(bundle.get("config_json", {}).get("Others", {}))
     if path == "manage_users":
@@ -3267,6 +3284,20 @@ def set_ui_value(payload: Dict[str, Any], path: str, value):
         provider_id, model = matches[0] if len(matches) == 1 else ("", "")
         deep_set(cfg, "KnowledgeBase.embedding_provider_id", provider_id)
         deep_set(cfg, "KnowledgeBase.embedding_model", model)
+        return
+    if path == "Others.command_prefixes":
+        from bot.command_prefix import normalize_command_prefixes, primary_command_prefix
+        prefixes = normalize_command_prefixes(value)
+        cfg = payload.setdefault("config_json", {})
+        deep_set(cfg, "Others.command_prefixes", prefixes)
+        deep_set(cfg, "Others.reminder", primary_command_prefix(prefixes))
+        return
+    if path == "Others.reminder":
+        from bot.command_prefix import normalize_command_prefixes, primary_command_prefix
+        prefixes = normalize_command_prefixes(value)
+        cfg = payload.setdefault("config_json", {})
+        deep_set(cfg, "Others.command_prefixes", prefixes)
+        deep_set(cfg, "Others.reminder", primary_command_prefix(prefixes))
         return
     deep_set(payload.setdefault("config_json", {}), path, value)
 
@@ -4782,6 +4813,7 @@ def _debug_runtime_snapshot() -> Dict[str, Any]:
             "bot_name": str(getattr(main_mod, "bot_name", "") or ""),
             "version_name": str(getattr(main_mod, "version_name", "") or ""),
             "reminder": str(getattr(main_mod, "reminder", "") or ""),
+            "command_prefixes": list(getattr(main_mod, "command_prefixes", []) or []),
         }
         second_start = getattr(main_mod, "second_start", None)
         if isinstance(second_start, (int, float)):
@@ -5239,6 +5271,57 @@ def get_status() -> Dict[str, Any]:
     }
 
 
+def _chat_archive():
+    from bot.chat_archive import get_chat_archive
+    return get_chat_archive()
+
+
+def _archive_nonnegative_int(value: Any, name: str) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"{name} must be an integer")
+    if parsed < 0:
+        raise ValueError(f"{name} must be non-negative")
+    return parsed
+
+
+def _archive_time_filters(qs):
+    result = {}
+    for name in ("start_time", "end_time"):
+        raw = (qs.get(name) or [""])[0]
+        if raw == "":
+            continue
+        try:
+            value = float(raw)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError(f"{name} must be an epoch-seconds number")
+        if not math.isfinite(value) or value < 0:
+            raise ValueError(f"{name} must be a finite non-negative epoch-seconds number")
+        result[name] = value
+    if "start_time" in result and "end_time" in result and result["start_time"] > result["end_time"]:
+        raise ValueError("start_time must be less than or equal to end_time")
+    return result
+
+
+def _archive_query_page(qs, query):
+    limit = min(100, max(1, _archive_nonnegative_int((qs.get("limit") or ["50"])[0], "limit")))
+    offset = _archive_nonnegative_int((qs.get("offset") or ["0"])[0], "offset")
+    return query(limit, offset)
+
+
+def _login_html() -> str:
+    # Public login markup reveals only an allow-listed visual variant, never config.
+    version = get_webui_config().get("ui_version", "classic")
+    if version not in ("classic", "modern"):
+        version = "classic"
+    return LOGIN_HTML.replace(
+        'data-webui-version="classic"',
+        f'data-webui-version="{version}" data-webui-version-source="server"',
+        1,
+    )
+
+
 def _json_response(handler: BaseHTTPRequestHandler, data: Any, status: int = 200):
     body = json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
     try:
@@ -5608,7 +5691,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
             if parsed.path in ("/", "/index.html"):
                 _text_response(self, INDEX_HTML)
             elif parsed.path == "/auth/login":
-                _text_response(self, LOGIN_HTML)
+                _text_response(self, _login_html())
             elif parsed.path in ("/assets/icon.jpg", "/favicon.ico"):
                 if BOT_ICON_PATH.exists():
                     _binary_response(self, BOT_ICON_PATH.read_bytes(), "image/jpeg")
@@ -5653,6 +5736,55 @@ class WebUIHandler(BaseHTTPRequestHandler):
                 _json_response(self, {"ok": True, "data": {"feature_switches": bundle.get("feature_switches", {}), "feature_meta": bundle.get("feature_meta", FEATURE_META)}})
             elif parsed.path == "/api/agent/mcp":
                 _json_response(self, {"ok": True, "data": get_mcp_state()})
+            elif parsed.path == "/api/archive/accounts":
+                try:
+                    _json_response(self, {"ok": True, "data": {"items": _chat_archive().list_accounts()}})
+                except Exception:
+                    _json_response(self, {"ok": False, "code": "ARCHIVE_UNAVAILABLE", "error": "归档查询暂不可用"}, 503)
+            elif parsed.path == "/api/archive/sessions":
+                qs = urllib.parse.parse_qs(parsed.query)
+                try:
+                    account = (qs.get("account_id") or [None])[0]
+                    chat_type = (qs.get("chat_type") or [None])[0]
+                    if chat_type not in (None, "", "group", "private"):
+                        raise ValueError("chat_type must be group or private")
+                    time_filters = _archive_time_filters(qs)
+                    chat_id = (qs.get("chat_id") or [None])[0]
+                    keyword = (qs.get("keyword") or [""])[0]
+                    object_search = (qs.get("object_search") or [""])[0]
+                    legacy_search = (qs.get("search") or [""])[0]
+                    data = _archive_query_page(qs, lambda limit, offset: _chat_archive().list_sessions(
+                        account_id=account, chat_type=chat_type or None, chat_id=chat_id or None,
+                        keyword=keyword, object_search=object_search,
+                        search=legacy_search if not (keyword or object_search) else "",
+                        **time_filters, limit=limit, offset=offset))
+                    _json_response(self, {"ok": True, "data": data})
+                except ValueError as e:
+                    _json_response(self, {"ok": False, "code": "INVALID_PARAMETER", "error": str(e)}, 400)
+                except Exception:
+                    _json_response(self, {"ok": False, "code": "ARCHIVE_UNAVAILABLE", "error": "归档查询暂不可用"}, 503)
+            elif parsed.path == "/api/archive/messages":
+                qs = urllib.parse.parse_qs(parsed.query)
+                try:
+                    account = str((qs.get("account_id") or [""])[0]).strip()
+                    chat_type = str((qs.get("chat_type") or [""])[0]).strip()
+                    chat_id = str((qs.get("chat_id") or [""])[0]).strip()
+                    if not account or not chat_id or chat_type not in ("group", "private"):
+                        raise ValueError("account_id, chat_type and chat_id are required")
+                    before_raw = (qs.get("before_id") or [""])[0]
+                    before_id = _archive_nonnegative_int(before_raw, "before_id") if before_raw else None
+                    time_filters = _archive_time_filters(qs)
+                    keyword = (qs.get("keyword") or [""])[0]
+                    legacy_search = (qs.get("search") or [""])[0]
+                    data = _archive_query_page(qs, lambda limit, offset: _chat_archive().list_messages(
+                        account, chat_type, chat_id, keyword=keyword,
+                        search=legacy_search if not keyword else "",
+                        before_id=before_id, **time_filters, limit=limit, offset=offset))
+                    _json_response(self, {"ok": True, "data": data})
+                except ValueError as e:
+                    _json_response(self, {"ok": False, "code": "INVALID_PARAMETER", "error": str(e)}, 400)
+                except Exception:
+                    _json_response(self, {"ok": False, "code": "ARCHIVE_UNAVAILABLE", "error": "归档查询暂不可用"}, 503)
             elif parsed.path == "/api/ui-state":
                 qs = urllib.parse.parse_qs(parsed.query)
                 try:
@@ -5775,7 +5907,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
                 self._discard_body(int(self.headers.get("Content-Length", "0") or 0))
             except Exception:
                 pass
-            _text_response(self, LOGIN_HTML)
+            _text_response(self, _login_html())
             return
         if parsed.path == "/api/send":
             body_limit = 4 * 1024 * 1024

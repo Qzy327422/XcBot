@@ -40,13 +40,16 @@ class SocialDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.blacklist = set()
         self.env = load({"is_user_blacklisted", "_hard_blacklisted_author",
                          "_receipt_succeeded", "_make_social_context", "_generate_proactive_content",
-                         "ReplyKeywordFailure", "check_final_reply_for_failover"}, {
+                         "ReplyKeywordFailure", "check_final_reply_for_failover", "build_group_reply_segments"}, {
             "get_all_blacklist": lambda: self.blacklist,
             "_proactive_target_allowed": lambda *args: True,
             "normalize_bool_config": lambda value, default=False: bool(value),
             "get_runtime_setting": lambda path, default=None: self.enabled if path.endswith("enabled") else default,
             "_ai_reply_allowed": lambda request, **kwargs: request.decision.check(True, ["222"], 0, **kwargs),
-            "asyncio": asyncio, "time": __import__("time"),
+            "asyncio": asyncio, "time": __import__("time"), "re": __import__("re"),
+            "trace_classify_error": lambda text: "other",
+            "Segments": types.SimpleNamespace(Text=lambda text: text, At=lambda **kw: kw),
+            "Manager": types.SimpleNamespace(Ret=types.SimpleNamespace(fetch=lambda value: value)),
             "is_trace_recording": lambda: False,
             "build_final_send_parts": lambda text: [text],
             "find_llm_reply_failover_keyword": lambda text: "",

@@ -56,6 +56,176 @@ test('debug update details prefer dependency diagnostics and fall back to status
   assert.ok(h.run('renderDebug()').includes('更新失败'));
 });
 
+test('trace list summary refresh signature tracks sent message id count', () => {
+  const h=harness();
+  vm.runInContext(section('let traceState=', '// 记录所有可能的滚动位置。'),h.context);
+  h.run(`traceState.list=[{id:'t1',send_parts:1,message_id_count:0}];traceState.total=1;traceState.enabled=true;traceState.loading=false;const traceTogglePending=()=>false;`);
+  const first=h.run('traceListSignature()');
+  h.run(`traceState.list[0].send_parts=2;traceState.list[0].message_id_count=2;`);
+  assert.notEqual(h.run('traceListSignature()'),first);
+  h.run(`traceState.list[0].message_id_count=3;`);
+  assert.match(h.run('traceListSignature()'),/:3(?:,|$)/);
+  assert.match(source,/reply_keyword:'命中切换关键词'/);
+});
+
+test('archive history renders strict safe list/timeline, failed status, object search, mobile showThread, and full-width scroll CSS', async () => {
+  const h=harness();
+  vm.runInContext(section('const archiveState=', 'let traceState='),h.context);
+  vm.runInContext(section('function renderArchiveMessage(', 'let traceState='),h.context);
+  const calls=[];
+  h.context.matchMedia=()=>({matches:true});
+  h.run(`state.current='history'`);
+  h.context.api=async url=>{
+    calls.push(url);
+    if(url.startsWith('/api/archive/accounts'))return {items:[{account_id:'bot-1',message_count:12}]};
+    if(url.startsWith('/api/archive/sessions'))return {items:[
+      {account_id:'bot-1',chat_type:'group',chat_id:'1000',chat_name:'<img onerror=x>',message_count:3,last_message_at:1700000000},
+      {account_id:'bot-1',chat_type:'private',chat_id:'1000',chat_name:'同号私聊',message_count:1,last_message_at:1700000001},
+    ],total:2,offset:0};
+    return {items:[
+      {id:4,direction:'outgoing',status:'failed',error:'<TimeoutError>',sender_name:'Bot',text:'fail msg',media:[],timestamp:1700000002},
+      {id:3,direction:'incoming',status:'received',sender_name:'<script>x</script>',text:'<img src=x>',media:[{type:'image',summary:'<svg onload=x>',id:'ref-1'}],timestamp:1700000000},
+    ],total:2,next_before_id:null};
+  };
+  const html=h.run('renderHistory()');assert.match(html,/最多保留 700 条/);await Promise.resolve();
+  h.run(`archiveDraftChange('account_id','bot-1');archiveDraftChange('chat_type','group');archiveDraftChange('object_search','测试群');archiveDraftChange('keyword','hello');archiveDraftChange('range','7d')`);
+  await h.run('archiveQuery()');
+  assert.ok(calls.some(u=>u.includes('account_id=bot-1')&&u.includes('chat_type=group')&&u.includes('object_search=')&&u.includes('keyword=hello')&&u.includes('start_time=')));
+  await h.run('archiveOpenSessionAt(0)');
+  const rendered=h.run('renderHistory()');
+  // Mobile thread state persists across render()
+  assert.match(rendered,/class="archive-layout show-thread"/);
+  // Active highlight matches account_id + chat_type + chat_id (same numeric ID for private must NOT highlight)
+  assert.equal((rendered.match(/archive-session active/g)||[]).length,1);
+  // Failed outgoing message shows clear text badge + escaped error
+  assert.match(rendered,/发送失败/);
+  assert.match(rendered,/&lt;TimeoutError&gt;/);
+  assert.match(rendered,/&lt;script&gt;x&lt;\/script&gt;/);assert.match(rendered,/&lt;img src=x&gt;/);assert.match(rendered,/&lt;svg onload=x&gt;/);assert.doesNotMatch(rendered,/href="(?:https?:|javascript:)/i);
+  assert.ok(calls.some(u=>u.startsWith('/api/archive/messages')&&u.includes('before_id=')===false));
+  // Back to sessions clears show-thread while retaining sessions and filters
+  h.run('archiveBackToSessions()');
+  assert.doesNotMatch(h.run('renderHistory()'),/class="archive-layout show-thread"/);
+  assert.equal(h.json('archiveState.sessions').length,2);
+  // Account list transient 503 failure remains retryable in-page (even when sessions succeeded) and deduplicates in-flight calls
+  const accSelect=node('');
+  h.nodes.set('archiveAccountSelect',accSelect);
+  let accountAttempts=0,failAccounts=true;
+  const acctGate=deferred();
+  h.context.api=async url=>{
+    if(url.startsWith('/api/archive/accounts')){
+      accountAttempts++;
+      if(accountAttempts===1){await acctGate.promise}
+      if(failAccounts){const err=new Error('服务暂时不可用 503');err.status=503;throw err}
+      return {items:[{account_id:'bot-recovered',message_count:42}]};
+    }
+    return {items:[{account_id:'bot-recovered',chat_type:'group',chat_id:'2000',chat_name:'正常会话',message_count:5,last_message_at:1700000010}],total:1,offset:0};
+  };
+  h.run('archiveState.accounts=null;archiveState.accountsLoading=false;archiveState.accountsError=""');
+  const p1=h.run('archiveLoadAccounts()');
+  const pDup=h.run('archiveLoadAccounts()');
+  acctGate.resolve();
+  await Promise.all([p1,pDup]);
+  assert.equal(accountAttempts,1,'in-flight account request must be deduplicated');
+  assert.equal(h.run('archiveState.accounts'),null,'failed account load must keep accounts===null so retry stays enabled');
+  const errListHtml=h.run('renderHistoryListInner()');
+  assert.match(errListHtml,/账号列表读取失败/);
+  assert.match(errListHtml,/服务暂时不可用 503/);
+  assert.match(errListHtml,/onclick="archiveLoadAccounts\(\)"/);
+  // Session load succeeding concurrently must NOT wipe out accountsError
+  await h.run('archiveLoadSessions()');
+  assert.match(h.run('renderHistoryListInner()'),/账号列表读取失败/);
+  // Clicking in-page retry issues a second request and populates #archiveAccountSelect
+  failAccounts=false;
+  await h.run('archiveLoadAccounts()');
+  assert.equal(accountAttempts,2,'retry after failure must issue a second /api/archive/accounts request');
+  assert.equal(h.json('archiveState.accounts').length,1);
+  assert.match(accSelect.innerHTML,/bot-recovered（42 条）/);
+  assert.doesNotMatch(h.run('renderHistoryListInner()'),/账号列表读取失败/);
+  // Stats metrics 6-column / 3-column / 2-column rules must not be shadowed by late auto-fit, and modern .stat aligns content to top
+  assert.doesNotMatch(css,/\.stats-metrics\{grid-template-columns:repeat\(auto-fit/);
+  assert.match(css,/\.stats-metrics\{grid-template-columns:repeat\(6,minmax\(0,1fr\)\)\}\s*@media\(max-width:1320px\)\{\.stats-metrics\{grid-template-columns:repeat\(3,minmax\(0,1fr\)\)\}\}\s*@media\(max-width:720px\)\{\.stats-metrics\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)\}\}/);
+  assert.match(css,/html\[data-webui-version="modern"\] \.stat\s*\{[^}]*flex-direction:\s*column-reverse;\s*justify-content:\s*flex-end;/);
+  // Full-width layout and bounded scrolling CSS
+  assert.match(css,/\.archive-page\{[^}]*grid-column:1\/-1/);
+  assert.match(css,/\.archive-layout\{[^}]*height:clamp\(/);
+  assert.match(css,/\.archive-timeline\{[^}]*overflow-y:auto/);
+  assert.match(css,/\.archive-layout\.show-thread \.archive-list\{display:none\}/);assert.match(css,/\.archive-back\{display:none!important;/);
+});
+
+test('trace source tabs classify only explicit source values and survive animation-phase traceLoad refresh', async () => {
+  const h=harness();
+  vm.runInContext(section('let traceState=', '// 记录所有可能的滚动位置。'),h.context);
+  vm.runInContext(section('async function traceLoad(', 'async function traceOpen('),h.context);
+  vm.runInContext(section('function renderTraceHead(){', 'function traceBox('),h.context);
+  h.run(`const traceTogglePending=()=>false;state.current='trace';`);
+  h.run(`traceState.list=[{id:'a',source:'user_conversation'},{id:'b',source:'proactive'},{id:'c',source:''},{id:'d'},{id:'e',source:'unknown'},{id:'f',source:'group'}];traceState.total=6;traceState.enabled=true;traceState.loading=false;`);
+  assert.deepEqual(h.json(`traceState.list.map(traceSourceCategory)`),['user_conversation','system','system','system','system','system']);
+  assert.match(h.run('renderTraceSourceTabs()'),/用户对话/);assert.match(h.run('renderTraceSourceTabs()'),/系统/);assert.doesNotMatch(h.run('renderTraceSourceTabs()'),/未分类/);
+  // Simulate real traceLoad() during page-anim local refresh: tabs MUST NOT disappear!
+  const contentNode={classList:{contains:cls=>cls==='page-anim'}};
+  const cardNode={innerHTML:''};
+  h.nodes.set('content',contentNode);
+  h.nodes.set('traceListCard',cardNode);
+  h.context.api=async ()=>({records:[{id:'u1',source:'user_conversation',ok:true},{id:'p1',source:'proactive',ok:true}],enabled:true,count:2,span_hours:1,max_records:100});
+  h.run(`traceState.sourceTab='system'`);
+  await h.run('traceLoad(false)');
+  assert.match(cardNode.innerHTML,/trace-source-tabs/);
+  assert.match(cardNode.innerHTML,/用户对话/);
+  assert.match(cardNode.innerHTML,/系统/);
+  assert.match(cardNode.innerHTML,/data-trace-open="p1"/);
+  assert.doesNotMatch(cardNode.innerHTML,/data-trace-open="u1"/);
+  // Sidebar places history next to trace
+  assert.match(source,/pages:\['security','connection','webui','trace','history','logs'\]/);
+  assert.match(source,/const extraRoutes=\['chatroom','debug','store','history'\]/);
+  assert.match(source,/state\.current==='history'\?renderHistory\(\)/);
+});
+
+test('login.js honors server-rendered data-webui-version over stale localStorage cache across all 4 cases', () => {
+  const loginSource=fs.readFileSync(path.join(__dirname,'../static/login.js'),'utf8');
+  const runCase=(serverVer,rawCache)=>{
+    const attrs={theme:'light',webuiVersion:serverVer,webuiVersionSource:'server'};
+    const styles={};
+    const classes=new Set();
+    const store={};
+    if(rawCache!==undefined)store.xcbotLoginLook=rawCache;
+    const ctx=vm.createContext({
+      document:{
+        documentElement:{
+          dataset:attrs,
+          style:{setProperty:(k,v)=>{styles[k]=v}},
+          classList:{add:c=>classes.add(c),remove:c=>classes.delete(c)},
+        },
+        getElementById:()=>({innerHTML:'',title:'',value:'',textContent:'',disabled:false,classList:{remove(){},add(){}},offsetWidth:0}),
+      },
+      localStorage:{
+        getItem:k=>Object.prototype.hasOwnProperty.call(store,k)?store[k]:null,
+        setItem:(k,v)=>{store[k]=String(v)},
+      },
+      window:{},
+      navigator:{},
+      location:{href:'/'},
+      fetch:async()=>({ok:false,json:async()=>({ok:false})}),
+      setTimeout,
+    });
+    vm.runInContext(loginSource,ctx);
+    return {attrs,styles,classes};
+  };
+  // 1) Server modern + stale local classic -> stays modern (preset still restored)
+  const r1=runCase('modern',JSON.stringify({uiVersion:'classic',preset:'sakura',blur:8}));
+  assert.equal(r1.attrs.webuiVersion,'modern');
+  assert.equal(r1.attrs.webuiPreset,'sakura');
+  // 2) Server classic + stale local modern -> stays classic
+  const r2=runCase('classic',JSON.stringify({uiVersion:'modern',preset:'ocean'}));
+  assert.equal(r2.attrs.webuiVersion,'classic');
+  assert.equal(r2.attrs.webuiPreset,'ocean');
+  // 3) No cache -> stays server version
+  const r3=runCase('modern',undefined);
+  assert.equal(r3.attrs.webuiVersion,'modern');
+  // 4) Corrupt cache -> stays server version without throwing
+  const r4=runCase('modern','{corrupt json');
+  assert.equal(r4.attrs.webuiVersion,'modern');
+});
+
 test('feature cards stay hidden through fallback without deleting saved values; QQ gates explain WebUI recovery', () => {
   const h=harness();
   vm.runInContext(section('function renderFeatures()', 'function toggleFeature('),h.context);
@@ -136,9 +306,9 @@ test('proactive page removes legacy_account_id and max_account_background_calls_
   assert.ok(html.indexOf('ProactiveReply.group.observation.default_wait_seconds')>advIdx);
 });
 
-test('plugin entry animates its actual root without restarting cards on panel replacement', () => {
-  assert.match(css,/\.page-anim>\.plugin-root\{animation:glass-card-in \.58s \.04s/);
-  assert.match(css,/html\.liquid-glass \.page-anim>\.plugin-root\{animation:glass-card-in \.82s \.05s/);
+test('plugin entry animates its cards with unified pop-in without restarting on panel replacement', () => {
+  assert.match(css,/\.page-anim>\.plugin-root,html\.liquid-glass \.page-anim>\.plugin-root\{animation:none !important\}/);
+  assert.match(css,/\.page-anim>\.plugin-root:not\(\.no-page-anim\) \.card\{animation:modern-page-in \.38s/);
   assert.match(css,/@media\(prefers-reduced-motion:reduce\)\{\.page-anim>\.plugin-root[^}]*animation:none !important/);
   for(const bounds of [['  function onMotion(','  const motionEvents='],['  function update(){','  function imageFailed(']])assert.match(section(...bounds),/\.plugin-root,\.plugin-panel,\.plugin-config-cards/);
   assert.doesNotMatch(section('function refreshPluginPanel(', 'function renderStore('),/render\(|animateSubtab/);
@@ -495,6 +665,16 @@ test('超视口父卡片保留玻璃区域，并沿用祖先裁剪而非把卡�
   const opened=JSON.parse(vm.runInContext('JSON.stringify(gpuRegions(390,844))',context));
   assert.deepEqual(opened[0].clipBox,[10,10,380,834]);
   assert.deepEqual(opened[0].rect,regions[0].rect);
+  assert.equal(opened[0].alpha,1);
+  // GPU 液态玻璃画布同步祖先与自身入场透明度，避免弹出动画首帧出现不透明玻璃块上滑
+  card.style={opacity:'0.4'};
+  const fading=JSON.parse(vm.runInContext('JSON.stringify(gpuRegions(390,844))',context));
+  assert.equal(fading.length,2);
+  assert.equal(fading[0].alpha,0.4);
+  assert.equal(fading[1].alpha,0.4);
+  card.style={opacity:'0'};
+  const hiddenByAnim=JSON.parse(vm.runInContext('JSON.stringify(gpuRegions(390,844))',context));
+  assert.equal(hiddenByAnim.length,0);
 });
 
 function roleLifeHarness({setInterval}={}){
@@ -959,8 +1139,9 @@ test('生活页支持日程增删改触发、记录编辑删除、手动备注�
 });
 
 test('角色生活页入场与子标签切换保留根节点并触发动画', () => {
-  assert.match(css,/\.page-anim>\.role-life\{animation:glass-card-in \.58s \.04s/);
-  assert.match(css,/html\.liquid-glass \.page-anim>\.role-life\{animation:glass-card-in \.82s \.05s/);
+  assert.match(css,/\.page-anim>\.role-life,html\.liquid-glass \.page-anim>\.role-life\{animation:none !important\}/);
+  assert.match(css,/\.page-anim>\.role-life:not\(\.no-page-anim\)>\.role-life-panel \.card\{animation:modern-page-in \.38s/);
+  assert.match(css,/html\.liquid-glass:not\(\.gpu-liquid-glass\):not\(\.theme-glass-fallback\):not\(\.ios-liquid-glass\):not\(\.glass-render-pending\) \.page-anim>\.role-life:not\(\.no-page-anim\)>\.role-life-panel \.card\{animation:glass-card-in \.38s/);
   assert.match(css,/@media\(prefers-reduced-motion:reduce\)\{\.page-anim>\.role-life[^}]*animation:none !important/);
   for(const bounds of [['  function onMotion(','  const motionEvents='],['  function update(){','  function imageFailed(']])assert.match(section(...bounds),/\.plugin-panel,\.plugin-config-cards,\.role-life/);
   const h=roleLifeHarness();withRoleLife(h,roleLifeSample());
@@ -1110,9 +1291,10 @@ test('WebUI 界面外观页默认旧版经典卡片风，支持实时切换新�
   assert.equal(root.dataset.webuiVersion,'classic');
   assert.equal(root.classList.contains('liquid-glass'),true);
   const classicHtml=h.run(`renderOrganizedSettings({key:'webui',title:'WebUI',fields:state.bundle.ui_schema[0].fields})`);
-  assert.match(classicHtml,/旧版 WebUI · 经典卡片风（默认）/);
-  assert.match(classicHtml,/新版 WebUI · 现代工作台/);
-  assert.match(classicHtml,/当前：旧版经典卡片风/);
+  assert.match(classicHtml,/经典卡片风（默认）/);
+  assert.match(classicHtml,/现代工作台/);
+  assert.match(classicHtml,/当前：经典卡片风/);
+  assert.doesNotMatch(classicHtml,/旧版|新版/);
   assert.match(classicHtml,/ui-version-card is-active" data-ui-version="classic"/);
   assert.equal(h.run(`(html=>html.split('data-field="WebUI.ui_version"').length-1)`)(classicHtml),0);
 
@@ -1128,8 +1310,9 @@ test('WebUI 界面外观页默认旧版经典卡片风，支持实时切换新�
   assert.equal(JSON.parse(storage.xcbotAppearanceCache).uiVersion,'modern');
   assert.equal(JSON.parse(storage.xcbotLoginLook).uiVersion,'modern');
   const modernHtml=h.run(`renderSettingsTab('webui','appearance')`);
-  assert.match(modernHtml,/当前：新版现代工作台/);
-  assert.match(modernHtml,/仅旧版经典卡片风生效/);
+  assert.match(modernHtml,/当前：现代工作台/);
+  assert.match(modernHtml,/仅经典卡片风生效/);
+  assert.doesNotMatch(modernHtml,/旧版|新版/);
   assert.match(modernHtml,/ui-version-card is-active" data-ui-version="modern"/);
 
   // Switch back to classic: liquid glass re-enables automatically without losing setting

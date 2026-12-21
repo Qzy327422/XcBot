@@ -527,6 +527,31 @@ class ReplySuppressed(Exception):
         super().__init__(reason)
 
 
+def normalize_weak_blacklist_ids(weak_users) -> set[str]:
+    """统一规范化弱黑名单用户 ID 集合（兼容列表/单字符串/数字及逗号备注）。"""
+    if isinstance(weak_users, bool) or weak_users is None:
+        return set()
+    if isinstance(weak_users, int):
+        return {str(weak_users)}
+    if isinstance(weak_users, str):
+        items = weak_users.splitlines() if ("\n" in weak_users or "\r" in weak_users) else [weak_users]
+    elif isinstance(weak_users, (list, tuple, set)):
+        items = weak_users
+    else:
+        return set()
+    result: set[str] = set()
+    for entry in items:
+        if isinstance(entry, bool) or entry is None:
+            continue
+        raw = str(entry).strip()
+        if not raw:
+            continue
+        uid = raw.split(",", 1)[0].split("，", 1)[0].strip()
+        if uid:
+            result.add(uid)
+    return result
+
+
 class ReplyDecision:
     """管理一次逻辑请求的惰性随机样本、主体冻结及不可逆拒绝状态。
 
@@ -598,8 +623,7 @@ class ReplyDecision:
             actor = self._actor_id
             if not enabled or not actor or actor == self.self_id:
                 return True
-            users = (weak_users,) if isinstance(weak_users, (str, int)) else (weak_users or ())
-            if not any(str(user) == actor for user in users if not isinstance(user, bool)):
+            if actor not in normalize_weak_blacklist_ids(weak_users):
                 return True
             probability = _finite_number(probability)
             if probability is None or not 0 <= probability <= 1:

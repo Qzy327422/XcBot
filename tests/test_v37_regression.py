@@ -153,6 +153,18 @@ class PortRegressionTests(unittest.TestCase):
 
 
 class EmptyReplyRegressionTests(unittest.TestCase):
+    def test_disabled_regex_split_preserves_newlines_and_strips_markers(self):
+        tree = ast.parse((ROOT / "main.py").read_text(encoding="utf-8"))
+        fn = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+                  and node.name == "split_llm_reply_for_send")
+        env = {"re": re, "_get_llm_split_config_cached": lambda: {
+            "enabled": False, "mode": "regex", "filter_regex": r"\\n|\\r",
+            "max_chars_no_split": 0,
+        }}
+        exec(compile(ast.Module(body=[fn], type_ignores=[]), "actual-split-function", "exec"), env)
+        self.assertEqual(env["split_llm_reply_for_send"]("第一行\n第二行<split>第三行"), ["第一行\n第二行第三行"])
+
+
     def test_real_generation_guards_reject_split_only_content(self):
         tree = ast.parse((ROOT / "main.py").read_text(encoding="utf-8"))
         for class_name in ("LimitedDeepSeekContext", "EnhancedLimitedDeepSeekContext"):

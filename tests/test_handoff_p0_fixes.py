@@ -590,6 +590,7 @@ class P04AnyPluginTests(unittest.IsolatedAsyncioTestCase):
             "re": __import__("re"),
             "plugins": [like_plugin, weather_plugin],
             "reminder": "/",
+            "command_prefixes": ["/"],
             "ROOT_User": ["10000"],
             "Manager": _manager,
             "Segments": _segments,
@@ -616,6 +617,8 @@ class P04AnyPluginTests(unittest.IsolatedAsyncioTestCase):
             "_agent_plugin_entries",
             "_agent_list_plugins",
             "_agent_call_plugin",
+            "prefixed_command_text",
+            "match_command_prefix_text",
             "execute_plugins",
         )
 

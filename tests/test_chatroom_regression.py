@@ -32,6 +32,7 @@ def execute_nodes(nodes, namespace, filename):
 def load_chatroom(directory):
     namespace = dict(
         BASE_DIR=Path(directory), Path=Path, json=json, os=os, re=re, uuid=uuid,
+        normalize_bool_config=lambda value, default=False: bool(value) if value is not None else default,
         threading=threading, weakref=weakref, traceback=traceback, urllib=urllib,
         time=types.SimpleNamespace(time=lambda: 1700000000),
     )
@@ -72,6 +73,71 @@ def load_chatroom(directory):
 
 
 class CandidateFailoverTests(unittest.TestCase):
+    def test_plain_and_stream_empty_content_rotate_to_next_candidate(self):
+        from bot.reasoning import split_model_output as split_reasoning_output, ThinkStreamSplitter
+        for stream in (False, True):
+            with self.subTest(stream=stream), tempfile.TemporaryDirectory() as directory:
+                ns = load_chatroom(directory)
+                nodes = [node for node in TREE.body if isinstance(node, ast.FunctionDef)
+                         and node.name in {"_chatroom_complete", "_chatroom_stream_complete"}]
+                execute_nodes(nodes, ns, WEBUI)
+                attempts = []
+                class Response:
+                    def __init__(self, model): self.model = model
+                    def __enter__(self): return self
+                    def __exit__(self, *args): pass
+                    def read(self): return json.dumps({"choices": [{"message": {"content": "<split>" if self.model == "first" else "safe"}}]}).encode()
+                    def __iter__(self):
+                        content = "<split>" if self.model == "first" else "safe"
+                        yield ("data: " + json.dumps({"choices": [{"delta": {"content": content}}]}) + "\n").encode()
+                        yield b"data: [DONE]\n"
+                class Opener:
+                    def __init__(self, ep): self.ep = ep
+                    def open(self, req, **kwargs):
+                        attempts.append(self.ep["model"])
+                        return Response(self.ep["model"])
+                endpoints = [dict(model=m, keys=["fake"], base_url="https://offline.invalid") for m in ("first", "second")]
+                ns.update(_chatroom_rotation_endpoints=lambda model: endpoints, _make_provider_opener=Opener,
+                          _provider_display_model=lambda p, m: m, split_reasoning_output=split_reasoning_output,
+                          ThinkStreamSplitter=ThinkStreamSplitter)
+                if stream:
+                    result = "".join(part[0] for part in ns["_chatroom_stream_complete"]("", []))
+                else:
+                    result, _ = ns["_chatroom_complete"]("", [])
+                self.assertEqual(result, "safe")
+                self.assertEqual(attempts, ["first", "second"])
+
+    def test_stream_eof_after_split_markers_rotates_to_next_candidate(self):
+        from bot.reasoning import ThinkStreamSplitter
+        with tempfile.TemporaryDirectory() as directory:
+            ns = load_chatroom(directory)
+            nodes = [node for node in TREE.body if isinstance(node, ast.FunctionDef)
+                     and node.name == "_chatroom_stream_complete"]
+            execute_nodes(nodes, ns, WEBUI)
+            attempts, failures, successes = [], [], []
+            class Response:
+                def __init__(self, model): self.model = model
+                def __enter__(self): return self
+                def __exit__(self, *args): pass
+                def __iter__(self):
+                    content = "<split><split>" if self.model == "first" else "safe"
+                    yield ("data: " + json.dumps({"choices": [{"delta": {"content": content}}]}) + "\n").encode()
+            class Opener:
+                def __init__(self, ep): self.ep = ep
+                def open(self, req, **kwargs):
+                    attempts.append(self.ep["model"])
+                    return Response(self.ep["model"])
+            endpoints = [dict(model=m, keys=["fake"], base_url="https://offline.invalid") for m in ("first", "second")]
+            ns.update(_chatroom_rotation_endpoints=lambda model: endpoints, _make_provider_opener=Opener,
+                      _provider_display_model=lambda p, m: m, ThinkStreamSplitter=ThinkStreamSplitter,
+                      _chatroom_log_api_failure=lambda *args: failures.append(args),
+                      _chatroom_log_api_success=lambda *args: successes.append(args))
+            result = "".join(part[0] for part in ns["_chatroom_stream_complete"]("", []))
+            self.assertEqual(result, "safe")
+            self.assertEqual(attempts, ["first", "second"])
+            self.assertEqual(len(failures), 1)
+            self.assertEqual(len(successes), 1)
+
     def test_chatroom_signature_invalidates_old_selection_before_request(self):
         with tempfile.TemporaryDirectory() as directory:
             ns = load_chatroom(directory)
@@ -410,6 +476,11 @@ class ChatroomRegressionTests(unittest.TestCase):
 
         self.ns["_chatroom_public"] = fail_once
         self.assert_failure(self.send(lambda payload: {"reply": "最终回复"}), "最终回复")
+
+    def test_marker_only_reply_is_not_persisted_as_assistant_content(self):
+        self.call("_chatroom_save", {**self.session, "messages": [{"role": "user", "content": self.payload["text"]}]})
+        session = self.call("_chatroom_append_assistant", self.session, "<split>")
+        self.assertEqual([message["content"] for message in session["messages"]], [self.payload["text"]])
 
     def test_message_ids_are_unique_persistent_and_shared_reasoning_is_unchanged(self):
         def callback(payload):

@@ -252,6 +252,7 @@ class TraceStore:
                     self._flush_wakeup.set()
             # 详情损坏/缺失时仍更新列表摘要，但不拿摘要覆盖 SQLite 中的残存数据。
             summary["send_parts"] = parts_value
+            summary["message_id_count"] = len(ids)
             self._state_version += 1
             self._dirty = True
             return True
@@ -652,6 +653,7 @@ class TraceStore:
             "history_count": int(entry.get("history_count") or 0),
             "images": int(entry.get("images") or 0),
             "send_parts": int(send.get("parts") or 0),
+            "message_id_count": len(send.get("message_ids") or []),
             # 列表页只显示"有没有思维链"，正文在详情里
             "reasoning_chars": int(entry.get("reasoning_chars") or 0),
             "user_preview": user_preview,

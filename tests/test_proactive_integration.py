@@ -543,6 +543,38 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(received[0][2]["model"], "judge-only")
         self.assertEqual(len(manager.succeeded), 1)
 
+    async def test_proactive_writer_empty_reply_rotates_without_replaying_tools(self):
+        from bot import agent
+        from key_manager import SiliconFlowKeyManager
+        manager = object.__new__(SiliconFlowKeyManager)
+        manager._initialized = False
+        manager.__init__([dict(provider_id=p, model=p, base_url=f"https://{p}.invalid", keys=["fake1"])
+                          for p in ("first", "second")])
+        calls, tool_runs = [], []
+        async def completion(base, key, timeout, proxy, kwargs):
+            calls.append(kwargs["model"])
+            content = "<split>" if kwargs["model"] == "first" else "safe-body"
+            return types.SimpleNamespace(choices=[types.SimpleNamespace(message=types.SimpleNamespace(content=content, tool_calls=None))],
+                                         usage=types.SimpleNamespace(total_tokens=2, prompt_tokens=1, completion_tokens=1))
+        async def loop(complete, messages, ctx, settings):
+            tool_runs.append(True)
+            msg, usage = await complete(messages, None)
+            return msg.content, usage, 0
+        env = extracted({"_generate_proactive_content"}, {
+            "time": __import__("time"), "key_manager": manager,
+            "_ai_reply_allowed": lambda request: True,
+            "split_reasoning_output": lambda msg: (msg.content, ""),
+            "check_final_reply_for_failover": lambda text: None,
+            "trace_classify_error": lambda text: "other",
+            "re": __import__("re"), "is_trace_recording": lambda: False})
+        writer = types.SimpleNamespace(history=[], _build_messages=lambda prompt: [{"role": "user", "content": prompt}],
+                                       _request_completion=completion)
+        request = types.SimpleNamespace(chat_id="123", is_group=False, self_id="999", social=None)
+        with patch.object(agent, "run_tool_loop", loop):
+            self.assertEqual(await env["_generate_proactive_content"](writer, "offline", request), ("safe-body", 2))
+        self.assertEqual(calls, ["first", "second"])
+        self.assertEqual(len(tool_runs), 1)
+
     async def test_proactive_keyword_retry_summarizes_without_replaying_tools(self):
         from bot import agent
         from bot.rounds import fix_messages
@@ -561,8 +593,11 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
             tool_runs.append("executed")
             msg, usage = await complete(messages, [{"type": "function"}])
             return msg.content, [usage], 1
-        env = extracted({"_generate_proactive_content", "ReplyKeywordFailure", "check_final_reply_for_failover"}, {
-            "time": __import__("time"), "key_manager": manager, "_ai_reply_allowed": lambda request: True,
+        env = extracted({"_generate_proactive_content", "ReplyKeywordFailure", "check_final_reply_for_failover", "build_group_reply_segments"}, {
+            "time": __import__("time"), "re": __import__("re"), "trace_classify_error": lambda text: "other",
+            "Segments": types.SimpleNamespace(Text=lambda text: text, At=lambda **kw: kw),
+            "Manager": types.SimpleNamespace(Ret=types.SimpleNamespace(fetch=lambda value: value)),
+            "key_manager": manager, "_ai_reply_allowed": lambda request: True,
             "split_reasoning_output": lambda msg: (msg.content, "bad-body reasoning"),
             "build_final_send_parts": lambda text: [text],
             "find_llm_reply_failover_keyword": lambda text: "bad" if "bad-body" in text else "",
@@ -594,7 +629,7 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
             message, usage = await complete(messages, [])
             ctx.extra["trace_calls"] = [{"name": "wait_for_messages", "arguments": "{}", "result": "ok"}]
             return message.content, usage, 1
-        env = extracted({"_generate_proactive_content"}, {"time": __import__("time"), "key_manager": manager,
+        env = extracted({"_generate_proactive_content"}, {"time": __import__("time"), "re": __import__("re"), "trace_classify_error": lambda text: "other", "key_manager": manager,
             "_ai_reply_allowed": lambda req: True, "split_reasoning_output": lambda msg: (msg.content, "完整推理"),
             "check_final_reply_for_failover": lambda text: None,
             "is_trace_recording": lambda: True, "add_trace_record": lambda record: recorded.append(record) or "trace-writer"})
@@ -894,6 +929,7 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
             def __init__(self, *contents):
                 self.contents = list(contents)
 
+
         for fail_at, expected_history in (
             (1, [{"role": "user", "content": "你好"}, {"role": "assistant", "content": "第一段"}]),
             (0, [{"role": "user", "content": "你好"}]),
@@ -908,6 +944,9 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
                         if idx >= fail_at:
                             return {"status": "failed", "retcode": 1400, "message": "send failed"}
                         return {"status": "ok", "retcode": 0, "data": {"message_id": 50 + idx}}
+
+                async def _fake_group_segments(actions, group_id, text):
+                    return [Text(text)]
 
                 ctx = FakeContext()
                 ctx.history = [
@@ -931,13 +970,18 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
                     "_current_bot_self_id": "1",
                     "_consume_social_reply": lambda state: None,
                     "_agent_actions": lambda actions: actions,
+                    "build_group_reply_segments": _fake_group_segments,
+                    "Segments": types.SimpleNamespace(Text=Text, Reply=Reply),
+                    "canonicalize_command_prefix": lambda text: text,
+                    "match_command_prefix_text": lambda text: None,
+                    "reminder": "/",
                     "log_console": lambda *a, **k: None,
                     "proactive_reply": proactive_reply,
                 }
                 extracted({
                     "_receipt_succeeded", "_extract_send_message_id",
                     "send_error_detail", "_reconcile_partial_send_history",
-                    "process_and_send",
+                    "process_and_send", "build_group_reply_segments",
                 }, env)
                 event = types.SimpleNamespace(self_id=1, user_id=2, group_id=3, message_id=10)
                 decision = ReplyDecision("1", True, "3", actor_id="2", sample=0.1, source="normal")
@@ -957,6 +1001,10 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
             def __init__(self, text):
                 self.text = text
 
+        class Reply:
+            def __init__(self, message_id):
+                self.id = str(message_id)
+
         class Message:
             def __init__(self, *contents):
                 self.contents = list(contents)
@@ -972,6 +1020,9 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
                 entry1 = {"role": "assistant", "content": "A<split>B"}
                 entry2 = {"role": "assistant", "content": second_text}
                 ctx.history = [{"role": "user", "content": "一"}, entry1]
+
+                async def _fake_group_segments(actions, group_id, text):
+                    return [Text(text)]
 
                 class Actions:
                     async def send(self, **kwargs):
@@ -1001,13 +1052,18 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
                     "_current_bot_self_id": "1",
                     "_consume_social_reply": lambda state: None,
                     "_agent_actions": lambda actions: actions,
+                    "build_group_reply_segments": _fake_group_segments,
+                    "Segments": types.SimpleNamespace(Text=Text, Reply=Reply),
+                    "canonicalize_command_prefix": lambda text: text,
+                    "match_command_prefix_text": lambda text: None,
+                    "reminder": "/",
                     "log_console": lambda *a, **k: None,
                     "proactive_reply": proactive_reply,
                 }
                 extracted({
                     "_receipt_succeeded", "_extract_send_message_id",
                     "send_error_detail", "_reconcile_partial_send_history",
-                    "process_and_send",
+                    "process_and_send", "build_group_reply_segments",
                 }, env)
                 event = types.SimpleNamespace(self_id=1, user_id=2, group_id=3, message_id=10)
                 state = RequestState(
