@@ -24,7 +24,7 @@
 
 <a href="https://tutu.to/image/38me" target="_blank"><img src="https://t.tutu.to/img/38me" alt="图片" /></a>
 
-XcBot 是一款基于 NapCat + OneBot + hyper-bot 的 QQ 机器人。除了 AI 对话、
+XcBot 是一款基于 SnowLuma + OneBot 11 + hyper-bot 的 QQ 机器人。除了 AI 对话、
 多模型切换、WebUI 管理和插件热加载之外，还内置了 **Agent 能力**——
 AI 会自己判断要不要联网搜索、调用插件、操作 QQ、读写文件、执行代码
 
@@ -91,16 +91,16 @@ AI 的文件读写默认落在 `data/agent_workspace/群号或QQ号/`，
 
 1. 安装 Python 3.12 或更高版本
 2. 执行 `pip install -r requirements.txt`
-3. 下载并启动 NapCatQQ，登录机器人 QQ 并开启 OneBot WebSocket 服务
+3. 下载并启动 SnowLuma，登录机器人 QQ 并开启 OneBot WebSocket 服务
 4. 运行 `main.py`，复制控制台输出的 WebUI 网址，粘贴到浏览器打开
-5. 进入 WebUI 的「连接」页，填写与 NapCat 相同的地址和端口
+5. 进入 WebUI 的「连接」页，填写与 SnowLuma 一致的地址、端口和 Token
 6. 在「提供商」页填写大模型接口和 API Key
 7. 在 QQ 中发送 `/帮助` 测试机器人是否回复
 
 ## 运行要求
 
 * Python 3.12+
-* NapCatQQ 协议端（强烈推荐）
+* [SnowLuma](https://github.com/Qzy327422/SnowLuma-Archive/releases/tag/v2.4.2) 协议端（默认推荐，支持标准 OneBot 11）
 * 一个可用的大模型接口（LLM）
 
 Agent 的联网搜索在没有配置 Tavily / 博查 Key 时会回落到百度和 DuckDuckGo，
@@ -113,37 +113,50 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-## 接入 NapCatQQ（最重要步骤）
+## 接入 SnowLuma（最重要步骤）
 
-### Windows 用户（推荐一键版）
+> 启动 SnowLuma 前，请确保本机已安装并运行新版 QQ（NTQQ）客户端。
 
-1. 下载 `NapCat.Shell.Windows.OneKey.zip`
-2. 解压后运行 `NapCatInstaller.exe`
-3. 启动 `NapCatWinBootMain.exe`
+### Windows 用户
+
+1. 前往 [SnowLuma Releases](https://github.com/Qzy327422/SnowLuma-Archive/releases/tag/v2.4.2) 下载 `SnowLuma-v2.4.2-win-x64.zip`（完整版内置 Node.js，开箱即用；若已安装 Node.js 24+ 可选 `SnowLuma-v2.4.2-win-x64-lite.zip`）
+2. 解压到不含中文的路径，双击运行 `launcher.bat`
+3. 记下控制台输出的 **WebUI 初始密码**
 
 ### Linux 用户
 
 ```bash
-curl -o napcat.sh https://nclatest.znin.net/NapNeko/NapCat-Installer/main/script/install.sh && bash napcat.sh
+# x86_64 架构（ARM64 请将文件名中的 x64 替换为 arm64）
+mkdir -p snowluma && cd snowluma
+curl -fLO https://github.com/Qzy327422/SnowLuma-Archive/releases/download/v2.4.2/SnowLuma-v2.4.2-linux-x64.tar.gz
+tar -xzf SnowLuma-v2.4.2-linux-x64.tar.gz
+chmod +x launcher.sh && ./launcher.sh
 ```
 
-### 配置 OneBot WebSocket（关键）
+> 完整版已内置 Node.js；若系统已安装 Node.js 24+，可选用对应的 `-lite.tar.gz` 包。
 
-1. 打开 NapCat WebUI（默认 `http://localhost:6099`）
-2. 前往 **网络配置 → 添加 WebSocket 服务器**
-3. 推荐配置：
-   * Host：`127.0.0.1`（同机部署推荐）
-   * Port：建议 `5004` 或 `3333`（必须与 XcBot 配置一致）
-4. 确保机器人 QQ 已登录且状态为在线
+### 接入 QQ 并配置 OneBot WebSocket（关键）
 
-> **推荐部署方式：** NapCatQQ 和 XcBot 放在同一台机器，用 `127.0.0.1` 连接最稳定。
+1. 打开 SnowLuma WebUI（默认 `http://localhost:5099`），使用启动日志中的初始密码登录
+2. 进入左侧 **「进程注入」** 页面，找到本机运行的 QQ 进程并点击加载（若列表为空先启动 QQ 再点「刷新进程」）；加载并登录机器人 QQ 后状态会变为 **已在线**
+3. 进入左侧 **「节点配置」** 页面，在左栏选中已在线的 QQ 账号，切换到 **「WS 服务端」** 标签页，新建一个 WebSocket 服务：
+   * **Host**：`127.0.0.1`（同机部署推荐；远程或容器部署填 `0.0.0.0`）
+   * **Port**：改为 `3333`（或保持 `3001`，必须与 XcBot 配置一致）
+   * **Path**：保持默认 `/`
+   * **授权 Token**：新建时会自动生成随机 Token，**请复制它填到 XcBot 的「OneBot 连接 Token」**（若同机仅监听 `127.0.0.1` 也可清空留空）
+   * **消息格式**：保持默认 **数组（array）**
+   * **角色**：保持默认 **Universal**
+4. 点击 **「保存」**，在左侧 **「总览」** 页确认 OneBot 连接状态正常
+
+> **推荐部署方式：** SnowLuma 和 XcBot 放在同一台机器，用 `127.0.0.1` 连接最稳定。
 
 ## 配置机器人
 
-### 连接 NapCat
+### 连接 SnowLuma
 
-* 连接地址 `127.0.0.1`，连接端口 `3333`（必须与 NapCat WebSocket 端口一致）
+* 连接地址 `127.0.0.1`，连接端口 `3333`（必须与 SnowLuma 的 WS 服务端端口一致）
 * 监听地址 `127.0.0.1`，监听端口 `3333`
+* OneBot 连接 Token：填写与 SnowLuma「授权 Token」完全一致的值（两边均留空也可）
 
 ### LLM 接口
 
@@ -179,7 +192,7 @@ Keys:     sk-你的真实Key
 
 ## 常用命令（前缀 `/`）
 
-* **基础：** `/帮助`、`/关于`、`/大头照`、`/名言`
+* **基础：** `/帮助`、`/关于`、`/名言`
 * **内置插件：** `/天气 北京`、`/生图 关键词`
 * **记忆：** `/reset`（或「重置」）、`/压缩状态`、`/立即压缩`
 * **Agent：** `/停止`（或 `/stop`）中断正在执行的工具
@@ -187,13 +200,54 @@ Keys:     sk-你的真实Key
 
 群里需要 @ 机器人、说出触发词，或使用 `/` 前缀才会触发回复。
 
+## 后台运行与守护
+
+需要长期挂机（关闭终端不断线、异常退出自动重启、开机自启）时，推荐使用系统自带工具来托管进程。
+
+### Linux（推荐 systemd）
+
+新建 `/etc/systemd/system/xcbot.service`（路径按实际目录与 Python 位置修改）：
+
+```ini
+[Unit]
+Description=XcBot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/path/to/XcBot
+ExecStart=/usr/bin/python3 /path/to/XcBot/main.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+启用并管理服务：
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now xcbot   # 开机自启并立即启动
+sudo journalctl -u xcbot -f        # 查看实时日志
+sudo systemctl restart xcbot       # 手动重启
+sudo systemctl stop xcbot          # 停止服务
+```
+
+> 使用 `systemd` 托管时请保留 `Restart=always`，这样无论是异常退出还是 WebUI 触发重启/更新，服务都会自动重新拉起。临时挂机也可以使用 `tmux` 或 `screen`。
+
+### Windows
+
+日常挂机直接最小化运行窗口即可；如需开机自启，可将启动脚本加入系统「任务计划程序」或启动文件夹。
+
 ## 常见问题
 
 ### 机器人完全不回复
 
-1. 检查 NapCat 是否在线、QQ 是否登录成功
-2. OneBot WebSocket 是否已开启
-3. 配置里的 host 和 port 是否与 NapCat 一致
+1. 检查 SnowLuma 中 QQ 账号状态是否为「已在线」
+2. 检查「节点配置 → WS 服务端」是否已启用并保存
+3. 检查 XcBot 的 host、port 与 Token 是否与 SnowLuma 完全一致（注意 SnowLuma 新建节点默认会自动生成随机 Token）
 
 ### 群里发消息没反应
 

@@ -131,10 +131,8 @@ def _chunks(text: str, size: int, overlap: int) -> list[str]:
                 # 尾部与新段落合并后超限，丢弃尾部，避免额外产生重复小片段。
                 current = paragraph
             continue
-        # 超长单段落：滑动切分，同样带 overlap。
-        if current:
-            out.append(current)
-            current = ""
+        # 超长单段落：直接丢弃仅用于合并的 overlap 尾部，避免产生纯重复小片段。
+        current = ""
         step = size - overlap
         out.extend(paragraph[i:i + size] for i in range(0, len(paragraph), step))
     if current:

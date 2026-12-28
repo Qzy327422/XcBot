@@ -3570,8 +3570,8 @@ def _validate_image_source(value: str) -> str:
             raise QQHttpSendError("INVALID_MEDIA", "base64 图片无法解码")
         if len(decoded) > 3 * 1024 * 1024:
             raise QQHttpSendError("PAYLOAD_TOO_LARGE", "解码后图片超过 3MB", 413)
-        # 回传剥离空白后的值，避免把换行透传给 OneBot 实现
-        return f"base64://{b64}"
+        # 回传剥离空白并补齐 padding 后的标准 base64，避免严格 OneBot 实现解码失败
+        return f"base64://{b64}{padding}"
     if lower.startswith(("file:", "data:", "ftp:")) or "\\" in raw or (len(raw) >= 2 and raw[1] == ":"):
         raise QQHttpSendError("FORBIDDEN_MEDIA", "image 不允许本地文件路径", 403)
     return _validate_http_url(raw, "image.file")
@@ -11706,7 +11706,7 @@ async def handle_reset_command(event, actions, is_group=True):
 async def handle_quote_command(event, actions, is_group=True):
     """处理名言命令 - 引用消息生成名言图片"""
     try:
-        if not isinstance(event.message[0], Segments.Reply):
+        if not event.message or not isinstance(event.message[0], Segments.Reply):
             if is_group:
                 await actions.send(group_id=event.group_id,
                                    message=Manager.Message(Segments.Reply(event.message_id),
@@ -11720,7 +11720,10 @@ async def handle_quote_command(event, actions, is_group=True):
 
         msg_id = event.message[0].id
         content = await actions.get_msg(msg_id)
-        message_content = content.data["message"]
+        data_dict = getattr(content, "data", None)
+        if not isinstance(data_dict, dict) or "message" not in data_dict:
+            raise ValueError("未能获取被引用的消息内容")
+        message_content = data_dict["message"]
 
         imageurl = None
         if isinstance(message_content, list):
@@ -11745,7 +11748,7 @@ async def handle_quote_command(event, actions, is_group=True):
                 data = message_content.get('data', {})
                 imageurl = data.get('url') or data.get('file')
 
-        quoteimage = await Quote.handle(event.message, actions, imageurl)
+        quoteimage = await Quote.handle(event.message, actions, imageurl, msg_content=content)
 
         if is_group:
             await actions.send(group_id=event.group_id,
@@ -12904,8 +12907,11 @@ async def handle_private_poke_event(event, actions):
             return
         _normal_ai_state()
         user_id = event.user_id
-        user_info = await actions.get_stranger_info(user_id)
-        user_nickname = user_info.data.raw.get('nickname', f"用户{user_id}")
+        try:
+            user_info = await actions.get_stranger_info(user_id)
+            user_nickname = user_info.data.raw.get('nickname', f"用户{user_id}")
+        except Exception:
+            user_nickname = f"用户{user_id}"
 
         poke_prompt = f"用户{user_nickname}拍了拍你"
         deepseek_context = cmc.get_context(user_id, user_id, user_nickname)
@@ -13322,27 +13328,22 @@ async def handle_private_message(event: Events.PrivateMessageEvent, actions: Lis
         should_trigger = True
 
     if order in ("帮助", "help") or match_command(prefixed_command_text(user_message), "帮助", "help"):
-        content = f'''{project_name} {version_name} 命令菜单
-——————————————
-{reminder}名言 —— 把引用消息生成名言图
-{reminder}reset 或 重置 —— 清除当前对话
-{reminder}停止 或 {reminder}stop —— 中断 AI 正在进行的工具调用
-{reminder}设置 —— 查看可设置项
-{reminder}设置 项目 值 —— 修改配置（仅管理员）
-{reminder}压缩状态 —— 查看压缩状态
-{reminder}立即压缩 —— 立刻压缩（仅管理员）
-{reminder}自动压缩 [开启/关闭] —— 切换自动压缩，轮数在 AI 配置中设置（仅管理员）
-{reminder}查看时间线 —— 查看时间线（仅管理员）
-{reminder}查看记忆列表 —— 查看记忆列表（仅管理员）
-{reminder}清除记忆 —— 清除记忆（仅管理员）
-{reminder}token统计 —— 查看过去24小时 Token 统计
-{reminder}重置token统计 —— 清空过去24小时 Token 统计（仅管理员）
-{reminder}感知 —— 查看运行状态（仅管理员）
-{reminder}重载插件 / {reminder}禁用插件 / {reminder}启用插件 / {reminder}插件视角 —— 插件管理（仅管理员）
-{reminder}model / modellog —— 模型管理（仅管理员）
-{reminder}启用model / 清除model错误 —— 清除 Key 错误状态（仅管理员）
-{reminder}重启 —— 重启机器人（仅管理员）'''
-        content += build_plugins_help_section()
+        feature_lines = []
+        if is_feature_enabled("quote", True):
+            feature_lines.append(f"{reminder}名言 —— 引用消息生成名言图")
+        feature_lines.append(f"{reminder}关于 —— 查看机器人信息")
+        body_sections = [
+            f"【对话】\n{reminder}reset 或 重置 —— 清空当前对话\n{reminder}停止 或 {reminder}stop —— 中断正在执行的任务",
+            "【常用功能】\n" + "\n".join(feature_lines),
+        ]
+        if is_admin_user(user_id):
+            body_sections.append(_build_admin_help_section())
+        prefix_line = _format_help_prefix_line()
+        if prefix_line:
+            body_sections.insert(0, prefix_line)
+        content = f"{project_name} {version_name}\n——————————————\n" + "\n\n".join(body_sections)
+        if is_feature_enabled("plugins_external", True):
+            content += build_plugins_help_section()
         await actions.send(user_id=user_id, message=Manager.Message(Segments.Text(content)))
         return
 
@@ -13354,12 +13355,6 @@ Version：{version_name}
 Rebuilt from HypeR
 '''
         await actions.send(user_id=user_id, message=Manager.Message(Segments.Text(about)))
-        return
-
-
-    elif match_command_prefix(order, "大头照"):
-        await actions.send(user_id=user_id, message=Manager.Message(
-            Segments.Image(f"http://q2.qlogo.cn/headimg_dl?dst_uin={user_id}&spec=640")))
         return
 
     elif match_command(order, "注销"):
@@ -13378,8 +13373,11 @@ Rebuilt from HypeR
                                message=Manager.Message(Segments.Text("正在保存所有记忆并重启... 🧠💾")))
             try:
                 save_restart_state("private", user_id)
-
-            except:
+            except Exception:
+                pass
+            try:
+                save_state_before_restart("私聊 /重启 命令")
+            except Exception:
                 pass
             try:
                 stop_webui()
@@ -13864,6 +13862,31 @@ def render_plugin_help(text: str, keyword=None) -> str:
     return "\n".join(lines)
 
 
+def _format_help_prefix_line() -> str:
+    """配置了多个命令前缀时在分割线下方展示全部可用前缀；单前缀或无前缀时不额外占行。"""
+    prefixes = [p for p in (command_prefixes or []) if isinstance(p, str) and p]
+    if len(prefixes) <= 1:
+        return ""
+    return "可用前缀：" + "  ".join(prefixes)
+
+
+def _build_admin_help_section() -> str:
+    """管理员专属命令分组，仅向管理员展示。"""
+    lines = [
+        "【管理命令】",
+        f"{reminder}设置 [项 值] —— 查看或修改配置",
+    ]
+    if is_feature_enabled("compression_commands", True):
+        lines.append(f"{reminder}压缩状态 · {reminder}立即压缩 · {reminder}自动压缩")
+        lines.append(f"{reminder}查看时间线 · {reminder}查看记忆列表 · {reminder}清除记忆")
+    lines.append(f"{reminder}token统计 · {reminder}重置token统计")
+    if is_feature_enabled("plugin_admin_commands", True):
+        lines.append(f"{reminder}model · {reminder}modellog · {reminder}启用model · {reminder}清除model错误")
+        lines.append(f"{reminder}重载插件 · {reminder}启用插件 · {reminder}禁用插件 · {reminder}插件视角")
+    lines.append(f"{reminder}感知 · {reminder}重启")
+    return "\n".join(lines)
+
+
 def build_plugins_help_section() -> str:
     """把插件的 HELP_MESSAGE 汇总成一段追加到 /帮助 菜单末尾。
 
@@ -13871,7 +13894,7 @@ def build_plugins_help_section() -> str:
     """
     if not plugins_help.strip():
         return ""
-    return "\n——————————————\n🔌 插件命令" + render_plugin_help(plugins_help)
+    return "\n——————————————\n【插件命令】" + render_plugin_help(plugins_help)
 
 
 def _make_plugin_logger(plugin_name: str):
@@ -14276,10 +14299,7 @@ async def _handler_inner(event: Events.Event, actions: Listener.Actions) -> None
             except Exception:
                 await actions.send(
                     group_id=group_id,
-                    message=Manager.Message(
-                        Segments.At(user),
-                        Segments.Text(f" {welcome}"),
-                    ),
+                    message=build_welcome_message(user, welcome, False),
                 )
         except Exception as e:
             pass
@@ -14817,10 +14837,12 @@ async def _handler_inner(event: Events.Event, actions: Listener.Actions) -> None
 
                 try:
                     save_restart_state("group", event.group_id)
-
-                except:
+                except Exception:
                     pass
-
+                try:
+                    save_state_before_restart("群聊 /重启 命令")
+                except Exception:
+                    pass
                 try:
                     stop_webui()
                 except Exception:
@@ -14890,30 +14912,25 @@ async def _handler_inner(event: Events.Event, actions: Listener.Actions) -> None
             return
 
         if match_command(prefixed_command_text(user_message), "帮助", "help"):
-            content = f'''{project_name} {version_name} 命令菜单
-——————————————
-{reminder}名言 —— 把引用消息生成名言图
-{reminder}大头照 [@某人] —— 获取头像大图
-{reminder}总结以上N条消息 —— 总结群聊消息
-{reminder}聊天数据看板 —— 查看当前群统计
-{reminder}reset 或 重置 —— 清除当前群对话
-{reminder}停止 或 {reminder}stop —— 中断 AI 正在进行的工具调用
-{reminder}设置 —— 查看可设置项
-{reminder}设置 项目 值 —— 修改配置（仅管理员）
-{reminder}压缩状态 —— 查看压缩状态
-{reminder}立即压缩 —— 立刻压缩（仅管理员）
-{reminder}自动压缩 [开启/关闭] —— 切换自动压缩，轮数在 AI 配置中设置（仅管理员）
-{reminder}查看时间线 —— 查看时间线（仅管理员）
-{reminder}查看记忆列表 —— 查看记忆列表（仅管理员）
-{reminder}清除记忆 —— 清除记忆（仅管理员）
-{reminder}token统计 —— 查看过去24小时 Token 统计
-{reminder}重置token统计 —— 清空过去24小时 Token 统计（仅管理员）
-{reminder}感知 —— 查看运行状态（仅管理员）
-{reminder}重载插件 / {reminder}禁用插件 / {reminder}启用插件 / {reminder}插件视角 —— 插件管理（仅管理员）
-{reminder}model / modellog —— 模型管理（仅管理员）
-{reminder}启用model / 清除model错误 —— 清除 Key 错误状态（仅管理员）
-{reminder}重启 —— 重启机器人（仅管理员）'''
-            content += build_plugins_help_section()
+            feature_lines = []
+            if is_feature_enabled("quote", True):
+                feature_lines.append(f"{reminder}名言 —— 引用消息生成名言图")
+            if is_feature_enabled("summary", True):
+                feature_lines.append(f"{reminder}总结以上N条消息 —— 总结最近群聊")
+                feature_lines.append(f"{reminder}聊天数据看板 —— 查看本群统计")
+            feature_lines.append(f"{reminder}关于 —— 查看机器人信息")
+            body_sections = [
+                f"【对话】\n{reminder}reset 或 重置 —— 清空当前对话\n{reminder}停止 或 {reminder}stop —— 中断正在执行的任务",
+                "【常用功能】\n" + "\n".join(feature_lines),
+            ]
+            if is_admin_user(event.user_id):
+                body_sections.append(_build_admin_help_section())
+            prefix_line = _format_help_prefix_line()
+            if prefix_line:
+                body_sections.insert(0, prefix_line)
+            content = f"{project_name} {version_name}\n——————————————\n" + "\n\n".join(body_sections)
+            if is_feature_enabled("plugins_external", True):
+                content += build_plugins_help_section()
             await actions.send(group_id=event.group_id,
                                message=Manager.Message(Segments.Text(content)))
             return
@@ -14927,19 +14944,6 @@ Rebuilt from HypeR
 '''
             await actions.send(group_id=event.group_id,
                                message=Manager.Message(Segments.Text(about)))
-            return
-
-
-        if match_command_prefix(order, "大头照"):
-            uin = ""
-            for i in event.message:
-                if isinstance(i, Segments.At):
-                    uin = i.qq
-            if uin == "":
-                uin = event.user_id
-            await actions.send(group_id=event.group_id,
-                               message=Manager.Message(
-                                   Segments.Image(f"http://q2.qlogo.cn/headimg_dl?dst_uin={uin}&spec=640")))
             return
 
         # 通过全部命令检查后的普通群消息才写入旁听缓冲（含将触发 AI 的那条）

@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>XcBot — 有人格、会角色扮演的开源 QQ 机器人</title>
-  <meta name="description" content="XcBot 是一款开源 QQ 机器人：支持人格设定与角色扮演、多模型 AI 对话、群聊私聊智能响应、WebUI 可视化管理与插件热加载，并内置可选的 Agent 工具调用能力。基于 NapCat + OneBot + hyper-bot。">
-  <meta name="keywords" content="XcBot,QQ机器人,QQ Bot,角色扮演,人格设定,AI对话,聊天机器人,NapCat,OneBot,hyper-bot,大模型,插件,Agent,工具调用">
+  <meta name="description" content="XcBot 是一款开源 QQ 机器人：支持人格设定与角色扮演、多模型 AI 对话、群聊私聊智能响应、WebUI 可视化管理与插件热加载，并内置可选的 Agent 工具调用能力。基于 SnowLuma + OneBot 11 + hyper-bot。">
+  <meta name="keywords" content="XcBot,QQ机器人,QQ Bot,角色扮演,人格设定,AI对话,聊天机器人,SnowLuma,OneBot,hyper-bot,大模型,插件,Agent,工具调用">
   <meta name="author" content="Qzy327422">
   <meta name="theme-color" content="#0b1020">
   <link rel="canonical" href="https://qzy327422.github.io/XcBot/">
@@ -85,7 +85,7 @@
           </a>
         </div>
         <div class="hero-meta" aria-label="项目技术信息">
-          <span>Python 3.12+</span><i></i><span>OneBot 11</span><i></i><span>NapCat</span>
+          <span>Python 3.12+</span><i></i><span>OneBot 11</span><i></i><span>SnowLuma</span>
         </div>
       </div>
 
@@ -245,12 +245,12 @@
     <section class="section shell" id="quickstart">
       <div class="section-heading reveal">
         <div><span class="kicker">QUICK START</span><h2>几分钟开始运行</h2></div>
-        <p>准备 Python、NapCat 与一个兼容 OpenAI 格式的大模型接口。</p>
+        <p>准备 Python、SnowLuma 与一个兼容 OpenAI 格式的大模型接口。</p>
       </div>
       <div class="quick-layout">
         <ol class="steps reveal">
           <li><span>1</span><div><strong>安装项目依赖</strong><p>使用 Python 3.12 或更高版本。</p></div></li>
-          <li><span>2</span><div><strong>配置 OneBot 连接</strong><p>在 NapCat 开启 WebSocket 服务，并在 WebUI 填写相同端口与 Token。</p></div></li>
+          <li><span>2</span><div><strong>配置 OneBot 连接</strong><p>在 SnowLuma 注入 QQ 进程并开启 WS 服务端，在 XcBot WebUI 填写相同端口与 Token。</p></div></li>
           <li><span>3</span><div><strong>设定人格与模型</strong><p>填入模型接口、写好人格，然后开始聊天。</p></div></li>
         </ol>
         <div class="terminal reveal">
@@ -265,7 +265,7 @@
         </div>
       </div>
       <div class="quick-cta reveal">
-        <div><strong>需要完整步骤？</strong><p>查看 NapCat 连接、访问 Token、模型与人格配置。</p></div>
+        <div><strong>需要完整步骤？</strong><p>查看 SnowLuma 接入、访问 Token、模型与人格配置。</p></div>
         <a class="button secondary" href="guide.html">打开使用指南 →</a>
       </div>
     </section>
@@ -309,7 +309,7 @@
       <div class="footer-brand"><a class="brand" href="./"><img src="assets/icon.jpg" width="38" height="38" alt=""><span>XcBot</span></a><p>有人格、会角色扮演的<br>开源 QQ 机器人。</p></div>
       <div><strong>项目</strong><a href="guide.html">使用指南</a><a href="https://github.com/Qzy327422/XcBot" target="_blank" rel="noreferrer">源代码</a><a href="https://github.com/Qzy327422/XcBot/issues" target="_blank" rel="noreferrer">问题反馈</a></div>
       <div><strong>特性</strong><a href="#roleplay">角色扮演</a><a href="#features">多模型</a><a href="#agent">Agent</a></div>
-      <div><strong>相关项目</strong><a href="https://napneko.github.io/" target="_blank" rel="noreferrer">NapCatQQ</a><a href="https://github.com/botuniverse/onebot-11" target="_blank" rel="noreferrer">OneBot 11</a></div>
+      <div><strong>相关项目</strong><a href="https://github.com/Qzy327422/SnowLuma-Archive" target="_blank" rel="noreferrer">SnowLuma</a><a href="https://github.com/botuniverse/onebot-11" target="_blank" rel="noreferrer">OneBot 11</a></div>
     </div>
     <div class="shell footer-bottom"><span>© <span id="year"></span> XcBot</span><span>Made for the open-source community.</span></div>
   </footer>

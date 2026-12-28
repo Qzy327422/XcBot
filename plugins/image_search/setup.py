@@ -42,16 +42,16 @@ HELP_MESSAGE = "{reminder}生图 [搜索词] —— 搜图/发图（插件）"
 COOLDOWN_SECONDS = 18
 _cooldowns: dict[str, float] = {}
 
-SENSITIVE_KEYWORDS = ["r18", "r-18", "成人", "nsfw", "エロ", "h", "性", "汁液", "胖次", "内裤", "内衣"]
+SENSITIVE_KEYWORDS = ["r18", "r-18", "成人", "nsfw", "エロ", "hentai", "色情", "汁液", "胖次", "内裤", "内衣"]
 SENSITIVE_TAGS = ["r-18", "r-18g", "r18", "成人", "nsfw"]
 
 SEARCH_APIS = [
     {"url": "https://api.lolicon.app/setu/v2", "method": "GET", "key": "data",
      "array_key": True, "subkey": "urls.original", "type": "Pixiv插画", "search_param": "tag"},
     {"url": "https://api.yuanxiapi.cn/api/img", "method": "GET", "key": "imgurl",
-     "type": "动漫", "params": {"type": "dongman"}},
+     "type": "动漫", "params": {"type": "dongman"}, "search_param": "type"},
     {"url": "https://api.yuanxiapi.cn/api/img", "method": "GET", "key": "imgurl",
-     "type": "风景", "params": {"type": "fengjing"}},
+     "type": "风景", "params": {"type": "fengjing"}, "search_param": "type"},
 ]
 
 SEARCH_MAPPING = {
@@ -60,6 +60,11 @@ SEARCH_MAPPING = {
     "萝莉": "dongman", "御姐": "dongman", "原神": "dongman", "东方": "dongman",
     "风景": "fengjing", "景色": "fengjing", "自然": "fengjing", "山水": "fengjing",
     "星空": "fengjing", "天空": "fengjing", "大海": "fengjing", "森林": "fengjing",
+}
+
+TYPE_LABEL_MAP = {
+    "dongman": "动漫",
+    "fengjing": "风景",
 }
 
 REQUEST_TIMEOUT = 10
@@ -75,30 +80,32 @@ async def _search_image(search_query: str, clean, log):
         try:
             params = api.get("params", {}).copy()
 
-            if search_query and search_query != "随机":
-                if "lolicon" in api["url"]:
+            if "lolicon" in api["url"]:
+                params.update({"num": 1, "r18": 0, "excludeAI": 0})
+                if search_query and search_query != "随机":
                     params["tag"] = search_query
-                    params.update({"num": 1, "r18": 0, "excludeAI": 0})
-                elif api.get("search_param"):
-                    for keyword, api_type in SEARCH_MAPPING.items():
-                        if keyword in search_query and "type" in params:
-                            params["type"] = api_type
-                            break
+            elif search_query and search_query != "随机" and api.get("search_param"):
+                for keyword, api_type in SEARCH_MAPPING.items():
+                    if keyword in search_query and "type" in params:
+                        params["type"] = api_type
+                        break
 
             headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 
             # 不能用 TCPConnector(ssl=False)：那样所有 HTTPS 连接都不校验证书，
             # 任何能中间人的网络位置都可以替换图源返回内容。
             # 某个图源证书确实有问题时应该换源，而不是全局关掉校验。
-            async with aiohttp.ClientSession() as session:
-                if api["method"] == "POST":
-                    response = await session.post(api["url"], params=params, headers=headers, timeout=REQUEST_TIMEOUT)
-                else:
-                    response = await session.get(api["url"], params=params, headers=headers, timeout=REQUEST_TIMEOUT)
-
-                if response.status != 200:
-                    continue
-                data = await response.json()
+            timeout = aiohttp.ClientTimeout(total=REQUEST_TIMEOUT)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                req_ctx = (
+                    session.post(api["url"], params=params, headers=headers)
+                    if api["method"] == "POST"
+                    else session.get(api["url"], params=params, headers=headers)
+                )
+                async with req_ctx as response:
+                    if response.status != 200:
+                        continue
+                    data = await response.json(content_type=None)
 
                 if api.get("array_key", False):
                     items = (data or {}).get("data") or []
@@ -125,7 +132,8 @@ async def _search_image(search_query: str, clean, log):
                 elif api["key"] in (data or {}):
                     image_url = data[api["key"]]
                     if image_url:
-                        return True, str(image_url), f"来自 {api['type']} API"
+                        actual_type = TYPE_LABEL_MAP.get(params.get("type", ""), api["type"])
+                        return True, str(image_url), f"来自 {actual_type} API"
         except Exception:
             continue
 

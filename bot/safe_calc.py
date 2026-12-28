@@ -59,12 +59,26 @@ def _check_pow(base, exp) -> None:
     """
     try:
         e = float(exp)
+        b = float(base)
     except (TypeError, ValueError, OverflowError):
-        raise CalcError("幂运算的指数不是有效数值")
-    if e != int(e) and abs(float(base)) > 1e6:
-        raise CalcError("底数过大时不支持小数指数")
+        raise CalcError("幂运算的操作数不是有效数值")
+    if not math.isfinite(e) or not math.isfinite(b):
+        raise CalcError("幂运算的操作数不是有效数值")
+    if b < 0 and not e.is_integer():
+        raise CalcError("不支持负数的非整数次幂")
+    if b == 0 and e < 0:
+        raise CalcError("0 不能做负次幂")
     if abs(e) > 10 ** 6:
         raise CalcError("幂运算的指数过大（绝对值需小于 1000000）")
+    # 0、±1 的任意次幂结果都不会膨胀；|b| > 1 且负指数结果趋近于 0，同样不会膨胀。
+    if b == 0 or abs(b) == 1:
+        return
+    if e < 0 and abs(b) > 1:
+        return
+    if e > 0 and abs(b) < 1:
+        return
+    if not e.is_integer() and abs(b) > 1e6:
+        raise CalcError("底数过大时不支持小数指数")
     est = _digits_of(base) * abs(e)
     if est > MAX_RESULT_DIGITS:
         raise CalcError(
@@ -106,9 +120,12 @@ def _eval(node, depth: int = 0):
     if op_type is ast.Pow:
         _check_pow(left, right)
         try:
-            return left ** right
+            result = left ** right
         except (OverflowError, ValueError, ZeroDivisionError) as e:
             raise CalcError(f"幂运算失败：{e}")
+        if isinstance(result, complex):
+            raise CalcError("不支持复数结果")
+        return result
 
     func = _BINOPS.get(op_type)
     if func is None:

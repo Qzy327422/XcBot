@@ -17,7 +17,12 @@ ASSETS_DIR = _QUOTE_ROOT / "assets"
 SPECIAL_MASK_UIDS = {1348472639}
 
 
-async def fetch_image_bytes(url: str) -> bytes:
+def _validate_image_url(url: str) -> tuple[str, str, str, str]:
+    """校验图片 URL 并返回 (原始逻辑 URL, 固定到已校验 IP 的请求 URL, Host 头, SNI 主机名)。
+
+    先把主机名解析成 IP 并校验全部解析结果均非内网/回环，再直接把连接地址固定到
+    已校验的字面 IP，避免 HTTPX 二次 DNS 解析产生 DNS 重绑定（TOCTOU）窗口。
+    """
     allowed_schemes = {"http", "https"}
     try:
         parsed = urllib.parse.urlparse(url)
@@ -30,6 +35,8 @@ async def fetch_image_bytes(url: str) -> bytes:
         raise ValueError("无效的图片 URL")
     if host.lower() in {"localhost", "ip6-localhost", "ip6-loopback"}:
         raise ValueError("禁止访问本地地址")
+    if parsed.username or parsed.password:
+        raise ValueError("禁止带认证信息的图片 URL")
     # 主机名要先解析成 IP 再判断：只对字面量 IP 做检查的话，
     # 一个解析到 127.0.0.1 的域名照样能过。所有解析结果都必须干净。
     import ipaddress
@@ -38,6 +45,9 @@ async def fetch_image_bytes(url: str) -> bytes:
         infos = socket.getaddrinfo(host, None)
     except Exception as e:
         raise ValueError(f"主机名无法解析：{e}")
+    if not infos:
+        raise ValueError("主机名无法解析")
+    pinned_ip = ""
     for info in infos:
         ip = info[4][0]
         try:
@@ -50,24 +60,54 @@ async def fetch_image_bytes(url: str) -> bytes:
         if (addr.is_private or addr.is_loopback or addr.is_link_local
                 or addr.is_reserved or addr.is_multicast or addr.is_unspecified):
             raise ValueError(f"禁止访问内网地址（{ip}）")
+        if not pinned_ip:
+            pinned_ip = str(addr)
 
+    host_lit = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
+    pinned_netloc = f"{host_lit}:{parsed.port}" if parsed.port else host_lit
+    pinned_url = urllib.parse.urlunparse((
+        parsed.scheme,
+        pinned_netloc,
+        parsed.path or "/",
+        parsed.params,
+        parsed.query,
+        "",
+    ))
+    sni_host = host.encode("idna").decode("ascii")
+    return url, pinned_url, parsed.netloc, sni_host
+
+
+async def fetch_image_bytes(url: str, max_redirects: int = 5) -> bytes:
+    current_url, pinned_url, host_header, sni_host = _validate_image_url(url)
     max_bytes = 8 * 1024 * 1024
-    # 必须用 stream：client.get 会先把整个响应体读进内存，
-    # 之后再数字节数已经太晚了——超大响应在计数前就已经吃掉内存。
-    async with httpx.AsyncClient(timeout=15, follow_redirects=True) as client:
-        async with client.stream("GET", url) as resp:
-            resp.raise_for_status()
-            declared = resp.headers.get("Content-Length")
-            if declared and declared.isdigit() and int(declared) > max_bytes:
-                raise ValueError("图片过大（超过 8MB）")
-            chunks = []
-            size = 0
-            async for chunk in resp.aiter_bytes():
-                size += len(chunk)
-                if size > max_bytes:
+    # 禁止自动跟随重定向：否则外网 URL 返回 302 指向 127.0.0.1/内网 IP 可绕过 SSRF 检查。
+    # 手动逐跳校验目标地址并固定解析出的 IP 后再请求，同时用 stream 限制内存占用。
+    async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
+        for _ in range(max_redirects + 1):
+            req_kwargs = {"headers": {"Host": host_header}}
+            if current_url.lower().startswith("https://"):
+                req_kwargs["extensions"] = {"sni_hostname": sni_host}
+            async with client.stream("GET", pinned_url, **req_kwargs) as resp:
+                if resp.status_code in (301, 302, 303, 307, 308):
+                    location = resp.headers.get("location")
+                    if not location:
+                        raise ValueError("图片链接重定向缺少目标地址")
+                    next_url = urllib.parse.urljoin(current_url, location)
+                    current_url, pinned_url, host_header, sni_host = _validate_image_url(next_url)
+                    continue
+                resp.raise_for_status()
+                declared = resp.headers.get("Content-Length")
+                if declared and declared.isdigit() and int(declared) > max_bytes:
                     raise ValueError("图片过大（超过 8MB）")
-                chunks.append(chunk)
-            return b"".join(chunks)
+                chunks = []
+                size = 0
+                async for chunk in resp.aiter_bytes():
+                    size += len(chunk)
+                    if size > max_bytes:
+                        raise ValueError("图片过大（超过 8MB）")
+                    chunks.append(chunk)
+                return b"".join(chunks)
+    raise ValueError("图片链接重定向次数过多")
 
 
 async def open_image_from_url(url: str) -> Image.Image:
@@ -138,11 +178,15 @@ def _render_to_file(quote, head_img, name, uin, out_path):
     x_offset = text_left
     y_offset = 165
     line_height = 40
+    max_text_y = 435  # 底部签名在 y=465，避免长正文重叠签名
 
-    for char in quote:
-        if char in ("\n", "\r"):
+    normalized_quote = str(quote or "").replace("\r\n", "\n").replace("\r", "\n")
+    for idx, char in enumerate(normalized_quote):
+        if char == "\n":
             x_offset = text_left
             y_offset += line_height
+            if y_offset > max_text_y:
+                break
             continue
 
         font, fill_color = _select_font(char, fonts)
@@ -154,6 +198,10 @@ def _render_to_file(quote, head_img, name, uin, out_path):
         if x_offset + char_width > text_left + available_width:
             x_offset = text_left
             y_offset += line_height
+            if y_offset > max_text_y:
+                draw.text((text_left + available_width - 36, y_offset - line_height), "…",
+                          font=fonts["title"], fill=(255, 255, 255))
+                break
 
         draw.text((x_offset, y_offset), char, font=font, fill=fill_color)
         x_offset += char_width
@@ -172,17 +220,19 @@ async def get_image(quote, ava_url, name, uin, out_path):
     await asyncio.to_thread(_render_to_file, quote, head_img, name, uin, out_path)
 
 
-async def handle(message, actions, images=None):
+async def handle(message, actions, images=None, msg_content=None):
     if not message or not isinstance(message[0], Segments.Reply):
         return None
 
-    msg_id = message[0].id
-    content = await actions.get_msg(msg_id)
-    sender = content.data["sender"]
+    content = msg_content if msg_content is not None else await actions.get_msg(message[0].id)
+    data = getattr(content, "data", None)
+    if not isinstance(data, dict) or not isinstance(data.get("sender"), dict):
+        raise ValueError("未能获取被引用消息的发送者信息")
+    sender = data["sender"]
     name = sender.get("card") or sender.get("nickname") or str(sender.get("user_id", ""))
-    uin = sender["user_id"]
+    uin = sender.get("user_id", 0)
 
-    raw_message = content.data["message"]
+    raw_message = data.get("message", "")
     message_obj = gen_message({"message": raw_message})
     text = str(message_obj).replace("[图片]", "")
 
@@ -191,4 +241,4 @@ async def handle(message, actions, images=None):
     out_path = os.path.join(TEMP_DIR, f"quote_{uuid.uuid4().hex}.png")
     await get_image(text, ava_url, name, uin, out_path)
 
-    return Segments.Image(f"file://{os.path.abspath(out_path)}")
+    return Segments.Image(Path(out_path).resolve().as_uri())

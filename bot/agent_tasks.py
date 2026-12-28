@@ -100,21 +100,27 @@ def parse_when(text: str, repeat: str = "once") -> tuple[float, str]:
                 amount = float(match[:-1])
             except ValueError:
                 return 0.0, f"error: 无法解析相对时间「{raw}」，正确格式如 +30m、+2h、+1d"
-            if amount <= 0:
-                return 0.0, "error: 相对时间必须大于 0"
-            return (now + timedelta(seconds=amount * unit_map[match[-1]])).timestamp(), ""
+            if not math.isfinite(amount) or amount <= 0:
+                return 0.0, "error: 相对时间必须是大于 0 的有限数值"
+            delta_seconds = amount * unit_map[match[-1]]
+            # 上限 10 年，防止 timedelta OverflowError
+            if delta_seconds > 3650 * 86400:
+                return 0.0, "error: 相对时间超出允许范围（最长 10 年）"
+            return (now + timedelta(seconds=delta_seconds)).timestamp(), ""
         return 0.0, f"error: 无法解析相对时间「{raw}」，正确格式如 +30m、+2h、+1d"
 
     # 绝对时间：YYYY-MM-DD HH:MM / HH:MM
     for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%m-%d %H:%M", "%H:%M"):
         try:
-            parsed = datetime.strptime(raw, fmt)
+            if fmt == "%m-%d %H:%M":
+                # 附带年份解析，避免闰年 02-29 因默认年份 1900 解析失败
+                parsed = datetime.strptime(f"{now.year}-{raw}", "%Y-%m-%d %H:%M")
+            else:
+                parsed = datetime.strptime(raw, fmt)
         except ValueError:
             continue
         if fmt == "%H:%M":
             parsed = now.replace(hour=parsed.hour, minute=parsed.minute, second=0, microsecond=0)
-        elif fmt == "%m-%d %H:%M":
-            parsed = parsed.replace(year=now.year)
         # 时间点已经过去时要顺延，否则「每天12点」在下午创建会立刻触发一次
         if parsed <= now:
             step = {"hourly": timedelta(hours=1), "daily": timedelta(days=1),
@@ -129,7 +135,16 @@ def parse_when(text: str, repeat: str = "once") -> tuple[float, str]:
             elif fmt == "%H:%M":
                 parsed += timedelta(days=1)
             elif fmt == "%m-%d %H:%M":
-                parsed = parsed.replace(year=now.year + 1)
+                # 兼容 02-29 跨闰年：逐年寻找下一个合法日期
+                target_year = now.year + 1
+                while target_year <= now.year + 8:
+                    try:
+                        parsed = parsed.replace(year=target_year)
+                        break
+                    except ValueError:
+                        target_year += 1
+                else:
+                    return 0.0, f"error: 无法顺延日期 {raw}"
             else:
                 return 0.0, (
                     f"error: 指定的时间 {raw} 已经过去了。请先用 get_current_time 确认当前时间，"
@@ -279,6 +294,8 @@ async def _run_one(task: dict, now: float) -> None:
                 if live.get("repeat", "once") == "once":
                     _tasks.pop(task["id"], None)
                 else:
+                    # 放弃本周期后必须清零失败计数，否则下一周期偶发失败 1 次就会被立刻放弃
+                    live["delivery_failures"] = 0
                     live["run_at"] = _next_run(live)
             else:
                 # 稍后重试，不推进周期、不删除

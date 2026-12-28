@@ -1753,7 +1753,7 @@ def _apply_webui_runtime_update(old_cfg: Dict[str, Any], new_cfg: Dict[str, Any]
             time.sleep(0.25)
             with _webui_reconfigure_lock:
                 if not new_cfg.get("enabled", True):
-                    print("🌐 WebUI 配置已变更：已禁用，正在关闭 WebUI 服务。")
+                    print("[WebUI] 配置已变更：已禁用，正在关闭 WebUI 服务。")
                     stop_webui()
                     return
 
@@ -1777,7 +1777,7 @@ def _apply_webui_runtime_update(old_cfg: Dict[str, Any], new_cfg: Dict[str, Any]
                         on_config_saved=_config_saved_callback,
                     )
                 else:
-                    print("🌐 WebUI 配置已热更新：访问参数已立即生效。")
+                    print("[WebUI] 配置已热更新：访问参数已立即生效。")
         except Exception as e:
             print(f"WebUI 自身热更新失败: {e}")
 
@@ -5186,6 +5186,58 @@ def _safe_plugin_dest(name: str) -> Path:
     return dest
 
 
+def _extract_plugin_zip_safely(raw: bytes, dest: Path) -> int:
+    """安全校验并原子替换解压上传的插件 zip。
+
+    要点：
+      1) 先完整校验 zip 与成员安全性，解压到临时目录确认有有效文件后再替换 dest，
+         避免损坏包覆盖安装时把用户原有的好插件删没；
+      2) 仅当 zip 内所有非目录成员共享同一个顶层目录时才剥离该前缀；
+         若根目录本身包含文件（如 setup.py + utils/helper.py），则完整保留子目录结构。
+    """
+    PLUGIN_DIR.mkdir(exist_ok=True)
+    with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+        _check_zip_safety(zf)
+        file_members = [m for m in zf.namelist() if not m.endswith("/")]
+        if not file_members:
+            raise ValueError("插件解压失败：压缩包为空")
+        normalized = [m.replace("\\", "/").lstrip("/") for m in file_members]
+        first_parts = {p.split("/", 1)[0] for p in normalized if "/" in p}
+        has_root_file = any("/" not in p for p in normalized)
+        strip_top_dir = (not has_root_file) and len(first_parts) == 1
+
+        staging = dest.parent / f".{dest.name}.staging-{uuid.uuid4().hex[:8]}"
+        staging.mkdir(parents=True, exist_ok=True)
+        written = 0
+        try:
+            for orig, norm in zip(file_members, normalized):
+                rel = norm.split("/", 1)[1] if strip_top_dir else norm
+                if _safe_write_zip_member(staging, rel, zf.read(orig)):
+                    written += 1
+            if written <= 0:
+                raise ValueError("插件解压失败：无有效文件或路径不合法")
+            backup = None
+            if dest.exists():
+                backup = dest.parent / f".{dest.name}.backup-{uuid.uuid4().hex[:8]}"
+                dest.rename(backup)
+            try:
+                staging.rename(dest)
+            except Exception:
+                if backup is not None and backup.exists() and not dest.exists():
+                    try:
+                        backup.rename(dest)
+                    except Exception:
+                        pass
+                raise
+            else:
+                if backup is not None:
+                    shutil.rmtree(backup, ignore_errors=True)
+        except Exception:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+    return written
+
+
 def _store_install(name: str, path: str) -> str:
     """下载并解压单个插件到 plugins/ 目录，返回安装结果描述"""
     dest = _safe_plugin_dest(name)
@@ -5588,10 +5640,6 @@ class WebUIHandler(BaseHTTPRequestHandler):
     # 其余接口一律只认 X-WebUI-Token 头。
     QUERY_TOKEN_PATHS = frozenset({"/api/webui/background", "/api/raw-log"})
 
-    # 登录页用它试 Token；限流只在这条路径上生效，避免正常使用中
-    # 某个接口偶发 401（比如 Token 刚改）就把人锁在门外。
-    LOGIN_PROBE_PATH = "/api/ui-state"
-
     def log_message(self, fmt, *args):
         return
 
@@ -5663,8 +5711,11 @@ class WebUIHandler(BaseHTTPRequestHandler):
         if not self._auth_ok():
             fails, locked = _login_note_failure(client)
             if locked:
-                print(f"⚠️ WebUI 登录连续失败 {fails} 次（来源 {client}），"
-                      f"已锁定 {_fmt_lock_remain(locked)}。")
+                try:
+                    print(f"[警告] WebUI 登录连续失败 {fails} 次（来源 {client}），"
+                          f"已锁定 {_fmt_lock_remain(locked)}。")
+                except Exception:
+                    pass
                 _json_response(self, {
                     "ok": False,
                     "error": f"登录失败次数过多，请等待 {_fmt_lock_remain(locked)} 后重试",
@@ -5910,7 +5961,8 @@ class WebUIHandler(BaseHTTPRequestHandler):
             _text_response(self, _login_html())
             return
         if parsed.path == "/api/send":
-            body_limit = 4 * 1024 * 1024
+            # 单张 3MB 原图经 base64 编码后正好 4MB，需为 JSON 外壳与其他消息段预留余量
+            body_limit = 5 * 1024 * 1024
         elif parsed.path in ("/api/knowledge/documents/upload", "/api/knowledge/upload"):
             # 16MB 原文件经 base64 后约 21.34MB，再加 JSON 字段会超过通用 20MB。
             body_limit = 24 * 1024 * 1024
@@ -6149,23 +6201,7 @@ class WebUIHandler(BaseHTTPRequestHandler):
                     raise ValueError("插件 zip 数据无效")
                 if len(raw) > 12 * 1024 * 1024:
                     raise ValueError("插件包过大（上限约 12MB）")
-                PLUGIN_DIR.mkdir(exist_ok=True)
-                if dest.exists():
-                    shutil.rmtree(dest)
-                dest.mkdir(parents=True, exist_ok=True)
-                written = 0
-                with zipfile.ZipFile(io.BytesIO(raw)) as zf:
-                    _check_zip_safety(zf)
-                    for m in zf.namelist():
-                        if m.endswith("/"):
-                            continue
-                        parts = m.replace("\\", "/").split("/", 1)
-                        rel = parts[1] if len(parts) > 1 else parts[0]
-                        if _safe_write_zip_member(dest, rel, zf.read(m)):
-                            written += 1
-                if written <= 0:
-                    shutil.rmtree(dest, ignore_errors=True)
-                    raise ValueError("插件解压失败：无有效文件或路径不合法")
+                _extract_plugin_zip_safely(raw, dest)
                 try:
                     import __main__ as main_mod  # type: ignore
                     reload_fn = getattr(main_mod, "load_plugins", None)
@@ -6713,12 +6749,12 @@ def start_webui(host: Optional[str] = None, port: Optional[int] = None, on_confi
     _server_thread = threading.Thread(target=_server.serve_forever, name="XcBot-WebUI", daemon=True)
     _server_thread.start()
     url = f"http://{host}:{actual_port}/" + (f"?token={urllib.parse.quote(token)}" if token else "")
-    print(f"🌐 WebUI 已启动: {url}")
+    print(f"[WebUI] 已启动: {url}")
     if not str(token).strip():
-        print("⚠️ 未设置 WebUI 访问 Token，打开页面后会引导你设置一个。")
+        print("[警告] 未设置 WebUI 访问 Token，打开页面后会引导你设置一个。")
         if not _is_loopback_host(host):
             print(f"   注意：当前监听 {host}（不只本机可达），设置前任何人都能读取 LLM API Key。")
-    print("✅ WebUI 保存配置后将尝试热应用开关与大部分运行参数。")
+    print("[WebUI] 保存配置后将尝试热应用开关与大部分运行参数。")
     return _server
 
 
@@ -6923,7 +6959,7 @@ LOGIN_HTML = LOGIN_HTML.replace('/static/login.js"', f'/static/login.js?v={_stat
 
 if __name__ == "__main__":
     if "--standalone" not in sys.argv:
-        print("⚠️ webui.py 不再默认独立运行。请通过 main.py 启动，这样主程序与 WebUI 会同时开启、同时关闭。")
+        print("[警告] webui.py 不再默认独立运行。请通过 main.py 启动，这样主程序与 WebUI 会同时开启、同时关闭。")
         print("如确实只想单独调试 WebUI，请手动使用：python webui.py --standalone")
         sys.exit(0)
 
