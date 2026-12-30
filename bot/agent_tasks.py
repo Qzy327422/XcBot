@@ -197,6 +197,25 @@ def add_task(ctx, content: str, when: str, repeat: str = "once") -> str:
     session = _session_key(ctx)
     with _lock:
         mine = [t for t in _tasks.values() if t.get("session") == session]
+        # 去重保护：同一会话里 60 秒内已存在相同周期与内容的提醒时直接复用，
+        # 避免模型连续重复调用 future_task(create) 导致同点双发。
+        for existing in mine:
+            try:
+                existing_run = float(existing.get("run_at", 0) or 0)
+            except (TypeError, ValueError):
+                continue
+            if (
+                existing.get("repeat", "once") == repeat
+                and str(existing.get("content") or "").strip() == content[:500]
+                and existing_run > 0
+                and abs(existing_run - run_at) < 60
+            ):
+                when_text = datetime.fromtimestamp(existing_run).strftime("%Y-%m-%d %H:%M")
+                repeat_text = {"once": "仅一次", "hourly": "每小时", "daily": "每天", "weekly": "每周"}[repeat]
+                return (
+                    f"已存在相同的定时任务（编号 {existing['id']}）：{when_text} {repeat_text}，"
+                    f"内容「{content[:60]}」，未重复创建。"
+                )
         if len(mine) >= MAX_TASKS_PER_SESSION:
             return f"error: 这个会话已经有 {len(mine)} 个定时任务了（上限 {MAX_TASKS_PER_SESSION}），请先删掉一些。"
         if len(_tasks) >= MAX_TASKS_TOTAL:
@@ -349,6 +368,8 @@ async def _tick() -> None:
                 # 周期任务：基准时间单独存，避免失败重试时间被当成下次周期起点
                 t.setdefault("cycle_base", t.get("run_at"))
                 t["run_at"] = _next_run(t)
+        if due:
+            _save()
     if not due:
         return
     # 并发执行：每个提醒都要过一次 LLM（约数秒），串行的话 10 个同时到期

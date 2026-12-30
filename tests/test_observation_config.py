@@ -90,9 +90,9 @@ class ObservationSchemaTests(unittest.TestCase):
                     if name in OBSERVATION_BOUNDS:
                         self.assertEqual((spec["min"], spec["max"]), OBSERVATION_BOUNDS[name])
                         self.assertEqual(spec["step"], 0.05 if name == "trigger_probability" else 1)
-                self.assertIn("规划器", fields[prefix + "enabled"]["desc"])
+                self.assertIn("判断模型", fields[prefix + "enabled"]["desc"])
                 self.assertEqual(fields[prefix + "debounce_seconds"]["label"],
-                                 "有人接话后合并几秒再判断")
+                                 "新消息防抖等待（秒）")
 
     def test_weak_blacklist_metadata_explains_global_ai_scope_and_legacy_probability(self):
         fields = schema_fields()

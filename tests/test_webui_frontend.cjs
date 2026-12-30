@@ -1856,6 +1856,42 @@ test('插件面板、Modern has-bg 子标签动画、Trace/MCP 并发守卫与�
   assert.match(webuiPy,/html\[data-webui-version="modern"\]\[data-webui-preset="midnight"\]/);
 });
 
+test('switching pages resets scroll position to top on main, content, and window without resetting same-page refresh', () => {
+  const h=harness();
+  vm.runInContext(section('function render()', 'function renderWelcome('),h.context);
+  const mainNode={scrollTop:480};
+  const contentNode=node('');contentNode.scrollTop=220;contentNode.dataset={};
+  const scrollCalls=[];
+  h.nodes.set('content',contentNode);
+  h.context.document.querySelector=sel=>sel==='.main'?mainNode:null;
+  h.context.document.documentElement={scrollTop:310};
+  h.context.document.body={scrollTop:90};
+  h.context.window.scrollTo=(x,y)=>scrollCalls.push([x,y]);
+  h.run(`
+    snapshotPluginConfigOpen=()=>{};applyWebuiAppearance=()=>{};applyRoute=()=>{};
+    captureLogScrollState=()=>({});renderNav=()=>{};updateNavIndicator=()=>{};
+    renderConnectionStatus=()=>{};meta=()=>({key:state.current,title:state.current,desc:''});
+    renderForm=()=>'<div class="card">form</div>';renderWelcome=()=>'<div class="card">welcome</div>';
+    shouldPauseAutoRefresh=()=>true;scrollToRouteSection=()=>{};scheduleLogScrollAfterRender=()=>{};
+    snapLogsToBottom=()=>{};afterChatroomRender=()=>{};
+    state.bundle={status:{project:'XcBot'}};
+    state._lastPage='features';state.current='proactive';state.section='';
+    render();
+  `);
+  assert.equal(mainNode.scrollTop,0);
+  assert.equal(contentNode.scrollTop,0);
+  assert.equal(h.context.document.documentElement.scrollTop,0);
+  assert.equal(h.context.document.body.scrollTop,0);
+  assert.deepEqual(scrollCalls,[[0,0]]);
+
+  // 同页刷新不应把用户正在看的位置拉回顶部
+  mainNode.scrollTop=260;contentNode.scrollTop=140;scrollCalls.length=0;
+  h.run(`render();`);
+  assert.equal(mainNode.scrollTop,260);
+  assert.equal(contentNode.scrollTop,140);
+  assert.deepEqual(scrollCalls,[]);
+});
+
 (async()=>{
   let passed=0;
   for(const [name,fn] of tests){try{await fn();console.log(`ok ${++passed} - ${name}`)}catch(e){console.error(`FAIL - ${name}`);throw e;}}

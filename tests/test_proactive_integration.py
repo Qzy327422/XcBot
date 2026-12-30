@@ -909,7 +909,9 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         env, ctx, _, sends, _, _ = self.environment(["[SEND]\nchat", "我也觉得"])
         self.assertTrue(await env["_proactive_run_planner"](True, "123", {}))
         self.assertEqual(len(sends), 1)
-        self.assertEqual(ctx.history[-1], {"role": "assistant", "content": "我也觉得"})
+        self.assertEqual(ctx.history[-1]["role"], "assistant")
+        self.assertEqual(ctx.history[-1]["content"], "我也觉得")
+        self.assertGreater(ctx.history[-1].get("ts", 0), 0)
         self.assertEqual(ctx.history[-2]["role"], "user")
         self.assertIn("群友: 明天考试", ctx.history[-2]["content"])
 
@@ -1093,7 +1095,9 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await env["_proactive_run_planner"](False, "123", {}))
         self.assertEqual(len(sends), 1)
         self.assertEqual(len(notes), 1)
-        self.assertEqual(ctx.history[-1], {"role": "assistant", "content": "第一句"})
+        self.assertEqual(ctx.history[-1]["role"], "assistant")
+        self.assertEqual(ctx.history[-1]["content"], "第一句")
+        self.assertGreater(ctx.history[-1].get("ts", 0), 0)
         self.assertEqual(ctx.saved, 1)
 
     async def test_poke_fallback_syncs_assistant_history_before_reconcile(self):
@@ -1146,6 +1150,27 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
                 context=ctx, history_entry=long_entry,
             )
         self.assertEqual(ctx.history, [{"role": "user", "content": "拍了拍你"}])
+
+    async def test_private_proactive_splits_without_fake_user_anchor_and_filters_synthetic_facts(self):
+        env, ctx, calls, sends, _, _ = self.environment(["[SEND]\n聊番", "这季番补完了<split>打戏很帅"])
+        ctx.user_display_name = "喵酱喵～"
+        ctx.history = [
+            {"role": "user", "content": "【喵酱喵～】说：最近在追新番", "ts": 1735400000.0},
+            {"role": "user", "content": "【会话记录】机器人主动发言。", "synthetic": True, "ts": 1735400500.0},
+            {"role": "user", "content": "【系统】现在到了你之前答应用户的提醒时间。提醒内容是：晚安"},
+            {"role": "assistant", "content": "晚安", "ts": 1735401000.0},
+        ]
+        self.assertTrue(await env["_proactive_run_planner"](False, "123", {}))
+        self.assertEqual(len(sends), 2)
+        # 规划器看到的 facts 只能包含真实用户消息 history:0，不能把合成锚点或旧系统提醒当作用户事实
+        judge_prompt = calls[0][1]
+        self.assertIn('可引用材料ID：["history:0"]', judge_prompt)
+        self.assertRegex(judge_prompt, r"history:0 user: \[\d{2}-\d{2} \d{2}:\d{2}\] 【喵酱喵～】说：最近在追新番")
+        # 私聊主动发言拆段不插入任何新的伪造 user 锚点
+        new_entries = ctx.history[4:]
+        self.assertEqual([m["role"] for m in new_entries], ["assistant", "assistant"])
+        self.assertEqual([m["content"] for m in new_entries], ["这季番补完了", "打戏很帅"])
+        self.assertTrue(all(m.get("ts", 0) > 0 and m.get("source") == "proactive" for m in new_entries))
 
     @staticmethod
     async def _async_noop(_=0):

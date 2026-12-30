@@ -580,6 +580,7 @@ def _compose_llm_user_prompt(
     sender_id: str = "",
     chat_type: str = "",
     current_time: str = "",
+    trigger_tag: str = "",
 ) -> str:
     """将当轮动态背景与用户当前发言做明确结构化隔离：背景收进 <system_reminder>，用户话置底。"""
     remaining = str(user_content or "")
@@ -621,29 +622,32 @@ def _compose_llm_user_prompt(
         remaining,
     ).strip()
 
+    is_system_trigger = bool(str(trigger_tag or "").strip())
     nick = str(sender_name or "").strip()
     body_text = remaining
-    at_match = re.fullmatch(r"【([^】\n]+)】艾特了你", body_text)
-    said_match = re.match(r"^【([^】\n]+)】说：([\s\S]*)$", body_text)
-    if at_match:
-        nick = at_match.group(1).strip() or nick
-        body_text = "[pinged you without extra text]"
-    elif said_match:
-        nick = said_match.group(1).strip() or nick
-        body_text = said_match.group(2).strip()
+    if not is_system_trigger:
+        at_match = re.fullmatch(r"【([^】\n]+)】艾特了你", body_text)
+        said_match = re.match(r"^【([^】\n]+)】说：([\s\S]*)$", body_text)
+        if at_match:
+            nick = at_match.group(1).strip() or nick
+            body_text = "[pinged you without extra text]"
+        elif said_match:
+            nick = said_match.group(1).strip() or nick
+            body_text = said_match.group(2).strip()
 
     reminder_parts: list[str] = []
     if current_time:
         reminder_parts.append(f"<current_time>{current_time}</current_time>")
-    sender_attrs = []
-    if nick:
-        sender_attrs.append(f'nickname="{_xml_attr(nick)}"')
-    if sender_id:
-        sender_attrs.append(f'user_id="{_xml_attr(str(sender_id))}"')
-    if chat_type:
-        sender_attrs.append(f'chat_type="{_xml_attr(chat_type)}"')
-    if sender_attrs:
-        reminder_parts.append(f"<sender {' '.join(sender_attrs)}/>")
+    if not is_system_trigger:
+        sender_attrs = []
+        if nick:
+            sender_attrs.append(f'nickname="{_xml_attr(nick)}"')
+        if sender_id:
+            sender_attrs.append(f'user_id="{_xml_attr(str(sender_id))}"')
+        if chat_type:
+            sender_attrs.append(f'chat_type="{_xml_attr(chat_type)}"')
+        if sender_attrs:
+            reminder_parts.append(f"<sender {' '.join(sender_attrs)}/>")
     for block in reminder_blocks or ():
         cleaned_block = str(block or "").strip()
         if cleaned_block:
@@ -660,11 +664,19 @@ def _compose_llm_user_prompt(
     sections.extend(quote_blocks)
     sections.extend(image_desc_blocks)
 
-    sender_attr = f' sender="{_xml_attr(nick)}"' if nick else ""
-    if body_text:
-        sections.append(f"<user_message{sender_attr}>\n{body_text}\n</user_message>")
-    elif not image_desc_blocks:
-        sections.append(f"<user_message{sender_attr}/>")
+    if is_system_trigger:
+        safe_tag = re.sub(r"[^a-zA-Z0-9_-]", "", str(trigger_tag).strip()) or "scheduled_reminder"
+        sections.append(
+            f'<{safe_tag} note="triggered by system timer, NOT spoken by the user">\n'
+            f"{body_text}\n"
+            f"</{safe_tag}>"
+        )
+    else:
+        sender_attr = f' sender="{_xml_attr(nick)}"' if nick else ""
+        if body_text:
+            sections.append(f"<user_message{sender_attr}>\n{body_text}\n</user_message>")
+        elif not image_desc_blocks:
+            sections.append(f"<user_message{sender_attr}/>")
 
     return "\n\n".join(sections)
 
@@ -4725,9 +4737,48 @@ class LimitedDeepSeekContext:
         """
         构建完整消息列表：
         1. system_prompt 永远只作为唯一 system 消息
-        2. history 包含完整的 user / assistant / tool 对话轮次
+        2. history 包含完整的 user / assistant / tool 对话轮次；
+           若条目带时间戳 ts，仅在请求视图加轻量 [MM-DD HH:MM] 前缀，不修改原始 history；
+           相邻的无工具 assistant 消息合并为单条，避免连续 assistant 触发上游 400。
         """
+        import math as _math
+        import re as _re
+        import time as _time
+        from bot.rounds import is_summary_message as _is_summary_message
+
         messages = [{"role": "system", "content": build_llm_system_prompt(self.system_prompt)}]
+
+        def _fmt_ts_prefix(raw_ts) -> str:
+            try:
+                val = float(raw_ts)
+            except (TypeError, ValueError):
+                return ""
+            if not _math.isfinite(val) or val <= 0:
+                return ""
+            return _time.strftime("[%m-%d %H:%M] ", _time.localtime(val))
+
+        def _apply_ts(content, prefix: str):
+            if not prefix:
+                return content
+            if isinstance(content, str):
+                if not content or content.startswith(prefix) or _re.match(r"^\[\d{2}-\d{2} \d{2}:\d{2}\]\s", content):
+                    return content
+                return prefix + content
+            if isinstance(content, list):
+                copied = []
+                applied = False
+                for block in content:
+                    if not applied and isinstance(block, dict) and block.get("type") == "text":
+                        txt = str(block.get("text") or "")
+                        if txt and not txt.startswith(prefix) and not _re.match(r"^\[\d{2}-\d{2} \d{2}:\d{2}\]\s", txt):
+                            copied.append({**block, "text": prefix + txt})
+                        else:
+                            copied.append(dict(block))
+                        applied = True
+                    else:
+                        copied.append(dict(block) if isinstance(block, dict) else block)
+                return copied
+            return content
 
         history_messages = []
         for msg in self.history:
@@ -4739,6 +4790,8 @@ class LimitedDeepSeekContext:
             item = {"role": role, "content": msg.get("content")}
             if msg.get("image_refs"):
                 item["image_refs"] = msg["image_refs"]
+            if role in ("user", "assistant") and msg.get("ts") is not None:
+                item["_ts"] = msg.get("ts")
             if role == "assistant" and msg.get("tool_calls"):
                 item["tool_calls"] = msg["tool_calls"]
             if role == "tool":
@@ -4758,7 +4811,34 @@ class LimitedDeepSeekContext:
             else:
                 for item in history_messages:
                     item.pop("image_refs", None)
-        messages.extend(fix_messages(history_messages))
+        fixed_history = fix_messages(history_messages)
+        merged_history = []
+        for item in fixed_history:
+            raw_ts = item.pop("_ts", None)
+            role = item.get("role")
+            if role in ("user", "assistant") and not item.get("tool_calls"):
+                prefix = _fmt_ts_prefix(raw_ts)
+                if prefix:
+                    item["content"] = _apply_ts(item.get("content"), prefix)
+            # 合并相邻纯文本 assistant（如连续主动发言、定时提醒），防止模型接口拒收连续 assistant
+            if (
+                role == "assistant"
+                and not item.get("tool_calls")
+                and isinstance(item.get("content"), str)
+                and merged_history
+                and merged_history[-1].get("role") == "assistant"
+                and not merged_history[-1].get("tool_calls")
+                and isinstance(merged_history[-1].get("content"), str)
+                and not _is_summary_message(merged_history[-1])
+                and not _is_summary_message(item)
+            ):
+                prev_text = merged_history[-1]["content"].rstrip()
+                cur_text = item["content"].lstrip()
+                if cur_text:
+                    merged_history[-1]["content"] = f"{prev_text}\n\n{cur_text}" if prev_text else cur_text
+                continue
+            merged_history.append(item)
+        messages.extend(merged_history)
 
         if current_message is not None:
             text_content = self._extract_text_from_message(current_message)
@@ -6442,6 +6522,7 @@ async def _agent_task_notifier(task: dict) -> bool:
     """定时任务到点：让 LLM 按 content 生成一句自然的提醒，再发到原会话。
 
     直接把 content 原文发出去会很生硬（"提醒喝水"），过一遍 LLM 才像人说话。
+    提醒内容以系统触发标记发给模型，历史仅记录机器人自己的发言，不伪装成用户消息。
     """
     is_group = bool(task.get("is_group"))
     group_id = str(task.get("group_id") or "").strip()
@@ -6459,27 +6540,47 @@ async def _agent_task_notifier(task: dict) -> bool:
         print(f"[AgentTask] 任务 {task.get('id')} QQ 号无效（{user_id!r}），跳过")
         return True   # 数据本身没救，别再重试
 
+    # 生成文案前先检查 QQ 连接：未连接时不要白跑 LLM，也不要提前写入历史。
+    with _qq_actions_lock:
+        actions = _current_qq_actions
+    if actions is None:
+        print(f"[AgentTask] 任务 {task.get('id')} 到点但 QQ 未连接，稍后重试")
+        return False
+
     prompt = (
-        f"【系统】现在到了你之前答应用户的提醒时间。提醒内容是：{content}\n"
-        "请直接用你的人格口吻说出这句提醒，自然一点，不要提到「系统」「定时任务」这些词，"
-        "也不要说「我收到指令」之类的话。"
+        f"现在到了你之前答应用户的提醒时间，提醒内容：{content}\n"
+        "请直接用你的人格口吻自然地对用户说出这句提醒；不要提到「系统」「定时任务」「提醒功能」这些词，"
+        "不要说「我收到指令」，也不要把这次定时触发当成用户发的重复消息去吐槽。"
     )
     text = content
+    ctx_obj = None
+    generated_reply = ""
+    assistant_entry = None
     try:
         if is_group:
-            ctx_obj = cmc.get_context(target_user or target_group, target_group, "定时提醒")
+            ctx_obj = cmc.get_context(target_user or target_group, target_group, None)
         else:
-            ctx_obj = cmc.get_context(target_user, target_user, "定时提醒")
+            ctx_obj = cmc.get_context(target_user, target_user, None)
         # actions 要在真正用之前取：LLM 生成文案可能耗时数秒，
         # 期间 QQ 若重连，提前抓住的引用已指向失效连接。
         with _qq_actions_lock:
             actions = _current_qq_actions
         reply, _, _, _ = await ctx_obj.agen_content(
             prompt,
-                agent_meta={"actions": actions, "event": None, "user_id": user_id,
-                            "trace_source": "system_reminder", "trace_stage": "scheduled_task"},
+            agent_meta={
+                "actions": actions,
+                "event": None,
+                "user_id": user_id,
+                "trace_source": "system_reminder",
+                "trace_stage": "scheduled_task",
+                "system_trigger_tag": "scheduled_reminder",
+                "history_mode": "assistant_only",
+                "disable_tools": True,
+            },
         )
-        text = (reply or "").strip() or content
+        generated_reply = str(reply or "").rstrip("\n")
+        assistant_entry = getattr(ctx_obj, "_last_assistant_entry", None)
+        text = generated_reply.strip() or content
     except Exception as e:
         print(f"[AgentTask] 生成提醒文案失败，退回原文: {e}")
 
@@ -6488,15 +6589,19 @@ async def _agent_task_notifier(task: dict) -> bool:
         actions = _current_qq_actions
     if actions is None:
         print(f"[AgentTask] 任务 {task.get('id')} 到点但 QQ 未连接，稍后重试")
+        reconcile = globals().get("_reconcile_partial_send_history")
+        if callable(reconcile) and ctx_obj is not None and generated_reply:
+            reconcile(ctx_obj, generated_reply, [], history_entry=assistant_entry)
         return False
 
+    sent_parts: list[str] = []
+    parts = build_final_send_parts(text)
+    receipt_fn = globals().get("_receipt_succeeded")
     try:
         # 与正常回复走同一套分段规则：模型可能在提醒文案里插了 <split>，
         # 这里直接整条发出去的话，标记会原样漏到用户眼前，分段也失效了。
         # 兜底不能回退原文：build_final_send_parts 返回空说明清理后什么都不剩
         # （例如只有 <split>），发原文等于把标记直接甩给用户。
-        parts = build_final_send_parts(text)
-
         if is_group:
             for idx, part in enumerate(parts):
                 # 只有第一段 @ 提醒对象，后续分段不必重复 @
@@ -6504,19 +6609,29 @@ async def _agent_task_notifier(task: dict) -> bool:
                     message = Manager.Message(Segments.At(qq=str(target_user)), Segments.Text(f" {part}"))
                 else:
                     message = Manager.Message(Segments.Text(part))
-                await actions.send(group_id=target_group, message=message)
+                ret = await actions.send(group_id=target_group, message=message)
+                if callable(receipt_fn) and ret is not None and not receipt_fn(ret):
+                    raise RuntimeError("OneBot 未确认群定时提醒发送成功")
+                sent_parts.append(part)
                 if idx < len(parts) - 1:
                     await asyncio.sleep(random.uniform(1.5, 3.5))
         else:
             for idx, part in enumerate(parts):
-                await actions.send(user_id=target_user, message=Manager.Message(Segments.Text(part)))
+                ret = await actions.send(user_id=target_user, message=Manager.Message(Segments.Text(part)))
+                if callable(receipt_fn) and ret is not None and not receipt_fn(ret):
+                    raise RuntimeError("OneBot 未确认私聊定时提醒发送成功")
+                sent_parts.append(part)
                 if idx < len(parts) - 1:
                     await asyncio.sleep(random.uniform(1.5, 3.5))
         print(f"[AgentTask] 任务 {task.get('id')} 已发送提醒（{len(parts)} 段）")
         return True
     except Exception as e:
         print(f"[AgentTask] 任务 {task.get('id')} 发送失败: {e}")
-        return False
+        reconcile = globals().get("_reconcile_partial_send_history")
+        if callable(reconcile) and ctx_obj is not None and generated_reply:
+            reconcile(ctx_obj, generated_reply, sent_parts, history_entry=assistant_entry)
+        # 已经发出至少一段时不再触发整条重试，避免用户重复收到首段提醒。
+        return bool(sent_parts)
 
 
 agent_tasks.bind(str(BASE_DIR / "data" / "agent_tasks.json"), _agent_task_notifier)
@@ -8652,7 +8767,7 @@ async def _proactive_run_planner(is_group: bool, chat_id: str, cfg: dict) -> boo
         if not proactive_reply.history_allowed(is_group, chat_id):
             return False
         target = int(chat_id)
-        context = cmc.get_context(0 if is_group else target, target, f"用户{target}")
+        context = cmc.get_context(0 if is_group else target, target, None if not is_group else f"用户{target}")
         if not context._history_lock.acquire(blocking=False):
             print(f"[规划器] {'群聊' if is_group else '私聊'} {chat_id}｜阶段：{phase}｜未调用规划器：会话历史正忙")
             return False
@@ -8662,7 +8777,23 @@ async def _proactive_run_planner(is_group: bool, chat_id: str, cfg: dict) -> boo
             history = [m for m in deepcopy(context.history) if _memory_author_visible(m, own_id)]
         finally:
             context._history_lock.release()
-        recent = [f"history:{index} {m.get('role')}: {str(m.get('content') or '')[:1000]}"
+        def _fmt_hist_ts(msg: dict) -> str:
+            raw_ts = msg.get("ts")
+            try:
+                val = float(raw_ts)
+            except (TypeError, ValueError):
+                return ""
+            if val <= 0 or val != val:
+                return ""
+            return time.strftime("[%m-%d %H:%M] ", time.localtime(val))
+
+        def _is_synthetic_user_msg(msg: dict) -> bool:
+            if msg.get("synthetic"):
+                return True
+            txt = str(msg.get("content") or "").lstrip()
+            return txt.startswith(("【会话记录】", "【系统】"))
+
+        recent = [f"history:{index} {m.get('role')}: {_fmt_hist_ts(m)}{str(m.get('content') or '')[:1000]}"
                   for index, m in enumerate(history) if index >= max(0, len(history) - 20)
                   and m.get("role") in ("user", "assistant")]
         group_tail = (proactive_group_chat_context.tail(
@@ -8680,16 +8811,21 @@ async def _proactive_run_planner(is_group: bool, chat_id: str, cfg: dict) -> boo
             return False
         context_block = "\n".join(recent)[-24000:]
         # 与普通聊天同一次 persona 解析：主动侧的人设与生活角色必须同源。
+        peer_display_name = (
+            str(getattr(context, "user_display_name", "") or "").strip()
+            if not is_group else ""
+        ) or f"用户{target}"
         persona_fn = globals().get("_proactive_chat_persona")
         if callable(persona_fn):
-            persona, chat_role_id = persona_fn(cmc, f"用户{target}", kind_label)
+            persona, chat_role_id = persona_fn(cmc, peer_display_name, kind_label)
         else:
-            persona = cmc._get_system_prompt(f"用户{target}", kind_label)
+            persona = cmc._get_system_prompt(peer_display_name, kind_label)
             chat_role_id = ""
-        # 材料ID只标识已存在的可见历史，不冒充平台消息ID或已核实外部事实。
+        # 材料ID只标识已存在的可见真实用户历史，过滤系统/主动占位锚点，不冒充平台消息ID或已核实外部事实。
         facts = {f"history:{index}": str(message.get("content") or "")[:2000]
                  for index, message in enumerate(history) if index >= max(0, len(history) - 20)
-                 and message.get("role") == "user" and message.get("content")}
+                 and message.get("role") == "user" and message.get("content")
+                 and not _is_synthetic_user_msg(message)}
         follow_ups = [item for item in state.get("follow_ups", [])
                       if all(not _hard_blacklisted_author(source.get("author"), own_id)
                              for source in item.get("sources", []))]
@@ -8700,7 +8836,7 @@ async def _proactive_run_planner(is_group: bool, chat_id: str, cfg: dict) -> boo
             try:
                 life_draft = draft_fn(str(own_id), chat_role_id,
                                       context_type=kind_label,
-                                      user_name=f"用户{target}")
+                                      user_name=peer_display_name)
             except Exception:
                 life_draft = None
         material_fn = globals().get("_role_life_planner_material")
@@ -9012,7 +9148,9 @@ async def _proactive_run_planner(is_group: bool, chat_id: str, cfg: dict) -> boo
                     tail_preview = "\n".join(str(x)[:160] for x in group_tail[-5:])[:600]
                     history_user_anchor = f"【会话记录】群聊近期消息（触发机器人主动发言）：\n{tail_preview}"
                 else:
-                    history_user_anchor = "【会话记录】机器人主动发言。"
+                    # 仅群聊有旁听触发上下文时在首段记录锚点；私聊与后续分段直接记为机器人自己的发言，
+                    # 避免每段气泡都伪造一条 role=user 污染历史与轮数。
+                    history_user_anchor = ""
                 if not hist_acquired:
                     # 锁超时不丢记忆：移交 busy 所有权并在后台持久等锁后补写，校验 _discarded 防复活 /reset
                     handoff_busy = bool(busy)
@@ -9032,8 +9170,16 @@ async def _proactive_run_planner(is_group: bool, chat_id: str, cfg: dict) -> boo
                             _saved_ok = False
                             try:
                                 if acquired and not getattr(ctx_obj, "_discarded", False):
-                                    ctx_obj.history.append({"role": "user", "content": u_anchor})
-                                    ctx_obj.history.append({"role": "assistant", "content": a_part})
+                                    _now_seg_ts = _defer_time.time()
+                                    if u_anchor:
+                                        ctx_obj.history.append({
+                                            "role": "user", "content": u_anchor,
+                                            "synthetic": True, "ts": _now_seg_ts,
+                                        })
+                                    ctx_obj.history.append({
+                                        "role": "assistant", "content": a_part,
+                                        "ts": _now_seg_ts, "source": "proactive",
+                                    })
                                     if first_seg:
                                         ctx_obj.total_tokens = int(getattr(ctx_obj, "total_tokens", 0)) + tok
                                     ctx_obj._enforce_message_limit()
@@ -9072,8 +9218,16 @@ async def _proactive_run_planner(is_group: bool, chat_id: str, cfg: dict) -> boo
                     )
                     break
                 try:
-                    context.history.append({"role": "user", "content": history_user_anchor})
-                    context.history.append({"role": "assistant", "content": part})
+                    _seg_ts = time.time()
+                    if history_user_anchor:
+                        context.history.append({
+                            "role": "user", "content": history_user_anchor,
+                            "synthetic": True, "ts": _seg_ts,
+                        })
+                    context.history.append({
+                        "role": "assistant", "content": part,
+                        "ts": _seg_ts, "source": "proactive",
+                    })
                     if len(sent) == 1:
                         context.total_tokens = int(getattr(context, "total_tokens", 0)) + total
                     context._enforce_message_limit()
@@ -10220,7 +10374,10 @@ class EnhancedLimitedDeepSeekContext(LimitedDeepSeekContext):
             # 闭包里要写外层变量，用可变容器避免 nonlocal 跨嵌套函数的麻烦。
             nonlocal_reasoning = {"text": ""}
             try:
-                if is_agent_enabled_for(self.context_type == "group", self.chat_id):
+                if (
+                    not bool(agent_meta.get("disable_tools"))
+                    and is_agent_enabled_for(self.context_type == "group", self.chat_id)
+                ):
                     candidate = get_agent_settings()
                     agent_ctx = build_agent_context(
                         user_id=agent_meta.get("user_id") or (self.chat_id if self.context_type == "private" else ""),
@@ -10396,9 +10553,23 @@ class EnhancedLimitedDeepSeekContext(LimitedDeepSeekContext):
                     relay_prompt_tokens = 0
                     relay_completion_tokens = 0
                     turn_image_refs = []
+                    _trigger_tag = str(agent_meta.get("system_trigger_tag") or "").strip()
+                    if (
+                        not _trigger_tag
+                        and str(agent_meta.get("trace_source") or "") == "system_reminder"
+                        and str(agent_meta.get("trace_stage") or "") == "scheduled_task"
+                    ):
+                        _trigger_tag = "scheduled_reminder"
+                    _history_mode = str(agent_meta.get("history_mode") or "").strip()
+                    if (
+                        not _history_mode
+                        and str(agent_meta.get("trace_source") or "") == "system_reminder"
+                        and str(agent_meta.get("trace_stage") or "") == "scheduled_task"
+                    ):
+                        _history_mode = "assistant_only"
                     _now_str = (
                         datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                        if (agent_settings is not None and agent_settings.show_time)
+                        if ((agent_settings is not None and agent_settings.show_time) or bool(_trigger_tag))
                         else ""
                     )
                     _compose_user = globals().get("_compose_llm_user_prompt")
@@ -10413,14 +10584,16 @@ class EnhancedLimitedDeepSeekContext(LimitedDeepSeekContext):
                         _t_cur_turn_start = len(messages)
                         _raw_user_text = build_llm_user_message(user_content)
                         if callable(_compose_user):
-                            request_user_text = _compose_user(
-                                _raw_user_text,
+                            _compose_kwargs = dict(
                                 reminder_blocks=[knowledge_context, extra_user_suffix],
                                 sender_name=_sender_hint,
                                 sender_id=_sender_uid,
                                 chat_type=_chat_kind,
                                 current_time=_now_str,
                             )
+                            if _trigger_tag:
+                                _compose_kwargs["trigger_tag"] = _trigger_tag
+                            request_user_text = _compose_user(_raw_user_text, **_compose_kwargs)
                         else:
                             request_user_text = _merge_extra_user_suffix(
                                 _merge_extra_user_suffix(_raw_user_text, knowledge_context.strip() or None),
@@ -10443,14 +10616,16 @@ class EnhancedLimitedDeepSeekContext(LimitedDeepSeekContext):
                         relay_total_tokens, relay_prompt_tokens, relay_completion_tokens = relay_usage
                         _raw_user_text = build_llm_user_message(user_content)
                         if callable(_compose_user):
-                            request_user_text = _compose_user(
-                                _raw_user_text,
+                            _compose_kwargs = dict(
                                 reminder_blocks=[extra_user_suffix],
                                 sender_name=_sender_hint,
                                 sender_id=_sender_uid,
                                 chat_type=_chat_kind,
                                 current_time=_now_str,
                             )
+                            if _trigger_tag:
+                                _compose_kwargs["trigger_tag"] = _trigger_tag
+                            request_user_text = _compose_user(_raw_user_text, **_compose_kwargs)
                         else:
                             request_user_text = _merge_extra_user_suffix(_raw_user_text, extra_user_suffix)
                             if _now_str:
@@ -10753,15 +10928,23 @@ class EnhancedLimitedDeepSeekContext(LimitedDeepSeekContext):
                             for old in _all_image_refs
                         ):
                             _all_image_refs.append(_r)
-                    self.history.append(_history_user_message(
-                        self, _history_user_content, _all_image_refs,
-                        self._current_turn.new_messages() if self._current_turn else []))
+                    _turn_ts = time.time()
+                    if _history_mode != "assistant_only":
+                        _user_entry = _history_user_message(
+                            self, _history_user_content, _all_image_refs,
+                            self._current_turn.new_messages() if self._current_turn else [])
+                        if isinstance(_user_entry, dict) and "ts" not in _user_entry:
+                            _user_entry["ts"] = _turn_ts
+                        self.history.append(_user_entry)
                     if agent_settings is not None:
                         self.history.extend(_agent_trail)
                     assistant_entry = {
                         "role": "assistant",
-                        "content": result
+                        "content": result,
+                        "ts": _turn_ts,
                     }
+                    if _history_mode == "assistant_only":
+                        assistant_entry["source"] = str(agent_meta.get("trace_stage") or "scheduled_task")
                     self.history.append(assistant_entry)
                     self._last_assistant_entry = assistant_entry
                     try:
@@ -11065,15 +11248,19 @@ class EnhancedLimitedDeepSeekContext(LimitedDeepSeekContext):
                             for old in _degraded_refs
                         ):
                             _degraded_refs.append(_r)
-                    self.history.append(_history_user_message(
+                    _turn_ts = time.time()
+                    _user_entry = _history_user_message(
                         self, _degraded_user_content, _degraded_refs,
-                        self._current_turn.new_messages() if self._current_turn else []))
+                        self._current_turn.new_messages() if self._current_turn else [])
+                    if isinstance(_user_entry, dict) and "ts" not in _user_entry:
+                        _user_entry["ts"] = _turn_ts
+                    self.history.append(_user_entry)
                     if self._current_turn is not None:
                         _degraded_trail = fix_messages(
                             extract_agent_trail(self._current_turn.new_messages())
                         )
                         self.history.extend(_degraded_trail)
-                    assistant_entry = {"role": "assistant", "content": degraded}
+                    assistant_entry = {"role": "assistant", "content": degraded, "ts": _turn_ts}
                     self.history.append(assistant_entry)
                     self._last_assistant_entry = assistant_entry
                     try:
@@ -11171,19 +11358,21 @@ class EnhancedContextManager:
         历史快照分别写回，先完成的那份被覆盖。
         """
         try:
-            user_nickname = user_nickname if user_nickname else f"用户{uin}"
+            raw_nickname = str(user_nickname).strip() if user_nickname is not None else ""
+            fallback_nickname = f"用户{uin}"
+            effective_nickname = raw_nickname or fallback_nickname
 
             with self._manager_lock:
                 if uin == gid:
                     if uin not in self.private_chats:
-                        system_prompt = self._get_system_prompt(user_nickname, "private")
+                        system_prompt = self._get_system_prompt(effective_nickname, "private")
                         self.private_chats[uin] = EnhancedLimitedDeepSeekContext(
                             system_prompt,
                             compressor=self.compressor,
                             session_id=f"private_{uin}",
                             context_type="private",
                             chat_id=uin,
-                            user_display_name=user_nickname,
+                            user_display_name=effective_nickname,
                         )
                         self._evict(self.private_chats, self.MAX_PRIVATE, protect=uin)
                     else:
@@ -11194,16 +11383,20 @@ class EnhancedContextManager:
                     # 而不是 KeyError 掉进 fallback。
                     ctx = self.private_chats.get(uin)
                     if ctx is not None:
-                        # 每次真实消息都刷新昵称，避免生活快照一直用旧称呼。
-                        ctx.user_display_name = user_nickname
+                        # 仅用真实昵称刷新缓存：定时提醒 / 主动回复传入 None 或占位名「用户xxx」
+                        # 时绝不把原本缓存的真实昵称覆盖掉。
+                        current_name = str(getattr(ctx, "user_display_name", "") or "").strip()
+                        is_placeholder = raw_nickname in ("", fallback_nickname, "定时提醒")
+                        if raw_nickname and (not is_placeholder or not current_name):
+                            ctx.user_display_name = raw_nickname
                     if ctx is None:
                         ctx = EnhancedLimitedDeepSeekContext(
-                            self._get_system_prompt(user_nickname, "private"),
+                            self._get_system_prompt(effective_nickname, "private"),
                             compressor=self.compressor,
                             session_id=f"private_{uin}",
                             context_type="private",
                             chat_id=uin,
-                            user_display_name=user_nickname,
+                            user_display_name=effective_nickname,
                         )
                         self.private_chats[uin] = ctx
                 else:
